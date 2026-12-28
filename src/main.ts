@@ -168,7 +168,10 @@ function updatePlayer(dt: number): void {
   const speedFactor = THREE.MathUtils.clamp(Math.abs(player.speed) / PLAYER_MAX_SPEED, 0, 1);
   const steerRate = (1.85 - speedFactor * 0.55) * (player.drifting ? 1.5 : 1);
   if (Math.abs(player.speed) > 0.5) {
-    player.heading += steerInput * steerRate * dt * Math.sign(player.speed);
+    // NOTE: the camera looks along +Z, so on screen "right" is world -X.
+    // Increasing heading turns forward toward +X (screen-left), so the
+    // steering input must be subtracted to make right turn right.
+    player.heading -= steerInput * steerRate * dt * Math.sign(player.speed);
   }
 
   const forward = new THREE.Vector3(Math.sin(player.heading), 0, Math.cos(player.heading));
@@ -209,7 +212,7 @@ function updatePlayer(dt: number): void {
   if (player.speed < 0.5 && input.accel) playerStuckTime += dt; else playerStuckTime = 0;
 
   syncVisual(player);
-  player.visual.setSteer(steerInput * 0.45);
+  player.visual.setSteer(-steerInput * 0.45); // wheel pivot: +rotation = screen-left
   player.visual.setFlames(player.drifting || boosting, player.drifting ? player.driftCharge >= 0.85 : player.boostPower >= 1.4);
   player.visual.group.rotation.z = player.drifting ? -steerInput * 0.14 : 0;
 
@@ -511,6 +514,13 @@ window.addEventListener('resize', () => {
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
+
+// Debug hook (also handy for automated steering tests): window.__turboCircuit
+(window as unknown as { __turboCircuit: unknown }).__turboCircuit = {
+  get player() { return player; },
+  get phase() { return phase; },
+  track,
+};
 
 showTitle();
 animate();
