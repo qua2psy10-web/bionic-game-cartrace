@@ -10,7 +10,11 @@ Mac・iPhone・iPad で遊べるブラウザ製カートレースゲーム。
 - キーボード／ゲームパッド／タッチ操作、カウントダウン、HUD・ミニマップ、結果画面
 - まだアイテム・グランプリ・コース選択は未実装（フェーズ1）
 
-## 起動方法
+## 遊ぶ（公開版）
+
+https://qua2psy10-web.github.io/bionic-game-cartrace/ — `main` への push で自動デプロイされます。
+
+## ローカルで起動
 
 ```bash
 npm install
