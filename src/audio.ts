@@ -1,0 +1,62 @@
+/**
+ * Minimal synthesized audio (no assets): engine hum tied to speed, count beeps,
+ * boost whoosh and a finish jingle. Everything is created lazily on first use
+ * (after a user gesture) so browsers allow it.
+ */
+export class SoundEngine {
+  private ctx: AudioContext | null = null;
+  private engineOsc: OscillatorNode | null = null;
+  private engineGain: GainNode | null = null;
+  muted = false;
+
+  init(): void {
+    if (this.ctx) { if (this.ctx.state === 'suspended') void this.ctx.resume(); return; }
+    const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AC) return;
+    this.ctx = new AC();
+    this.engineOsc = this.ctx.createOscillator();
+    this.engineOsc.type = 'sawtooth';
+    this.engineGain = this.ctx.createGain();
+    this.engineGain.gain.value = 0;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 700;
+    this.engineOsc.connect(filter).connect(this.engineGain).connect(this.ctx.destination);
+    this.engineOsc.start();
+  }
+
+  setEngine(speedRatio: number, drifting: boolean, running: boolean): void {
+    if (!this.ctx || !this.engineOsc || !this.engineGain) return;
+    const t = this.ctx.currentTime;
+    const target = running && !this.muted ? 0.035 + speedRatio * 0.05 : 0;
+    this.engineGain.gain.setTargetAtTime(target, t, 0.08);
+    this.engineOsc.frequency.setTargetAtTime(60 + speedRatio * 220 + (drifting ? 25 : 0), t, 0.06);
+  }
+
+  private beep(freq: number, duration: number, type: OscillatorType = 'square', volume = 0.12, delay = 0): void {
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime + delay;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = type; osc.frequency.value = freq;
+    gain.gain.setValueAtTime(volume, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + duration);
+    osc.connect(gain).connect(this.ctx.destination);
+    osc.start(t); osc.stop(t + duration + 0.02);
+  }
+
+  countBeep(final: boolean): void {
+    this.beep(final ? 880 : 440, final ? 0.5 : 0.18, 'square', 0.14);
+  }
+
+  boost(): void {
+    this.beep(220, 0.35, 'sawtooth', 0.07);
+    this.beep(660, 0.3, 'sine', 0.08, 0.05);
+  }
+
+  bump(): void { this.beep(90, 0.12, 'square', 0.1); }
+
+  finish(): void {
+    [523, 659, 784, 1047].forEach((f, i) => this.beep(f, 0.28, 'square', 0.11, i * 0.13));
+  }
+}

@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#0b1e3a" />
+  <title>ターボサーキット | Turbo Circuit</title>
+</head>
+<body>
+  <div id="game"></div>
+
+  <!-- HUD (race only) -->
+  <div id="hud" class="hidden">
+    <div class="hud-top-left">
+      <div id="pos" class="hud-big">1 / 8</div>
+      <div id="lap" class="hud-sub">1 / 3</div>
+      <div id="best-lap" class="hud-sub"></div>
+    </div>
+    <div class="hud-top-right">
+      <canvas id="minimap" width="150" height="150"></canvas>
+      <div id="time" class="hud-sub">0:00.00</div>
+    </div>
+    <div class="hud-bottom-left">
+      <span id="speed" class="hud-big">0</span> <span class="hud-sub">km/h</span>
+    </div>
+    <div class="hud-bottom-center">
+      <div id="gauge-label" class="gauge-label"></div>
+      <div class="gauge"><div id="gauge-fill"></div></div>
+    </div>
+    <div class="hud-bottom-right">
+      <div class="item-slot" title="アイテム（フェーズ1で追加）">🎁<small>Phase 1</small></div>
+      <button id="btn-mute" class="icon-btn" aria-label="音量">🔊</button>
+      <button id="btn-pause" class="icon-btn" aria-label="一時停止">⏸</button>
+    </div>
+    <div id="hint"></div>
+  </div>
+
+  <!-- Touch controls (shown on coarse-pointer devices only) -->
+  <div id="touch-controls" aria-hidden="true">
+    <div class="touch-left">
+      <button id="btn-left" class="touch-btn">◀</button>
+      <button id="btn-right" class="touch-btn">▶</button>
+    </div>
+    <div class="touch-right">
+      <button id="btn-item" class="touch-btn touch-item">🎁</button>
+      <button id="btn-drift" class="touch-btn">DRIFT</button>
+      <button id="btn-brake" class="touch-btn">BRK</button>
+      <button id="btn-gas" class="touch-btn touch-gas">GAS</button>
+    </div>
+  </div>
+
+  <div id="center-msg" class="hidden"></div>
+
+  <!-- Title -->
+  <div id="title-screen" class="overlay">
+    <h1 class="logo">ターボ<br /><span>サーキット</span></h1>
+    <p class="logo-sub">TURBO CIRCUIT</p>
+    <p class="tagline">3分で1レース。指でもキーボードでも、誰でも追い上げが楽しいカートレース。</p>
+    <button id="btn-start" class="primary-btn">▶ レーススタート</button>
+    <div class="controls-help">
+      <p><strong>Mac:</strong> W アクセル / S ブレーキ / A・D 旋回 / Space ドリフト / R リスポーン / Esc ポーズ</p>
+      <p><strong>iPhone・iPad:</strong> 横画面でプレイ。左のボタンで旋回、右の GAS・DRIFT・BRK で操作</p>
+      <p>ドリフトして離すとターボ！ 長くドリフトするとスーパーターボになるよ。</p>
+    </div>
+    <p class="phase-note">フェーズ0 プロトタイプ（1コース・8台対戦・ドリフト／ターボ）</p>
+  </div>
+
+  <!-- Pause -->
+  <div id="pause-screen" class="overlay hidden">
+    <h2>⏸ ポーズ</h2>
+    <button id="btn-resume" class="primary-btn">再開する</button>
+    <button id="btn-restart" class="secondary-btn">最初から</button>
+    <button id="btn-quit" class="secondary-btn">タイトルに戻る</button>
+  </div>
+
+  <!-- Finish -->
+  <div id="finish-screen" class="overlay hidden">
+    <h2 id="finish-title">ゴール！</h2>
+    <p id="finish-detail"></p>
+    <button id="btn-again" class="primary-btn">もう一度走る</button>
+    <button id="btn-title" class="secondary-btn">タイトルに戻る</button>
+  </div>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
