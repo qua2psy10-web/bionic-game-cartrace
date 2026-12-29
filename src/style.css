@@ -48,6 +48,24 @@ body.touch #hint { display: none; }
   touch-action: none; backdrop-filter: blur(2px);
 }
 .touch-btn:active { background: rgba(255, 184, 48, .75); }
+
+/* Steering lever (default) vs ◀ ▶ buttons (fallback, body.steer-buttons) */
+#steer-lever { width: min(230px, 38vw); }
+#lever-track {
+  position: relative; height: 72px; border-radius: 999px;
+  background: rgba(10, 25, 50, .5); border: 3px solid rgba(255,255,255,.85);
+  touch-action: none; backdrop-filter: blur(2px);
+}
+#lever-knob {
+  position: absolute; left: 50%; top: 50%; width: 68px; height: 68px; border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #ffd23c, #f59e0b 70%);
+  border: 3px solid rgba(255,255,255,.9); box-shadow: 0 4px 12px rgba(0,0,0,.4);
+  transform: translate(-50%, -50%); pointer-events: none;
+}
+.lever-label { text-align: center; font-size: 13px; font-weight: 800; margin-top: 6px; text-shadow: 0 1px 0 rgba(0,0,0,.6); }
+.steer-btns { display: none; gap: 16px; }
+body.steer-buttons .steer-btns { display: flex; }
+body.steer-buttons #steer-lever { display: none; }
 .touch-gas { width: 88px; height: 88px; font-size: 20px; background: rgba(46, 160, 90, .55); }
 .touch-item { font-size: 30px; }
 

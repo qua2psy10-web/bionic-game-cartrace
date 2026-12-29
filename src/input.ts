@@ -96,6 +96,54 @@ export function bindTouchButton(
   element.addEventListener('contextmenu', (e) => e.preventDefault());
 }
 
+/**
+ * Horizontal steering lever: drag the knob left/right for a continuous
+ * -1..1 steer value (dead zone + response curve), spring back to centre on release.
+ */
+export function bindSteerLever(
+  track: HTMLElement,
+  knob: HTMLElement,
+  onSteer: (value: number) => void,
+): void {
+  let activePointer: number | null = null;
+
+  const apply = (clientX: number) => {
+    const r = track.getBoundingClientRect();
+    const maxOffset = Math.max(20, r.width / 2 - knob.offsetWidth / 2);
+    const offset = Math.max(-maxOffset, Math.min(maxOffset, clientX - (r.left + r.width / 2)));
+    knob.style.transition = 'none';
+    knob.style.transform = `translate(calc(-50% + ${offset}px), -50%)`;
+    const raw = offset / maxOffset;
+    const dead = 0.12;
+    const value = Math.abs(raw) <= dead
+      ? 0
+      : Math.sign(raw) * Math.pow((Math.abs(raw) - dead) / (1 - dead), 1.15);
+    onSteer(value);
+  };
+
+  const release = (pointerId: number) => {
+    if (activePointer !== pointerId) return;
+    activePointer = null;
+    knob.style.transition = 'transform 0.15s ease-out';
+    knob.style.transform = 'translate(-50%, -50%)';
+    onSteer(0);
+  };
+
+  track.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    activePointer = e.pointerId;
+    track.setPointerCapture?.(e.pointerId);
+    apply(e.clientX);
+  });
+  track.addEventListener('pointermove', (e) => {
+    if (e.pointerId === activePointer) apply(e.clientX);
+  });
+  track.addEventListener('pointerup', (e) => release(e.pointerId));
+  track.addEventListener('pointercancel', (e) => release(e.pointerId));
+  track.addEventListener('lostpointercapture', (e) => release(e.pointerId));
+  track.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+
 export function isTouchDevice(): boolean {
   return window.matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 }

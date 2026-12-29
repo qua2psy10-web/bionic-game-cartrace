@@ -8,7 +8,7 @@ import { COURSES, type CourseDef } from './courses';
 import { buildKart, createKartState, KART_COLORS, type KartState, type KartVisual } from './kart';
 import { RACERS, DIFFICULTY_SKILL, type RacerDef, type Mode, type Difficulty } from './racers';
 import { ITEM_DEFS, drawItem } from './items';
-import { createInput, bindKeyboard, bindTouchButton, isTouchDevice, type InputState } from './input';
+import { createInput, bindKeyboard, bindTouchButton, bindSteerLever, isTouchDevice, type InputState } from './input';
 import { AiDriver } from './ai';
 import { SoundEngine } from './audio';
 
@@ -35,6 +35,8 @@ let selectedCourse: CourseDef = COURSES[0];
 let selectedMode: Mode = 'quick';
 let selectedDifficulty: Difficulty = 'normal';
 let selectedColorIndex = 0; // index into KART_COLORS; kept in sync with the racer by default
+let touchSteerMode: 'lever' | 'buttons' = (localStorage.getItem('turbo-circuit-steer-mode') as 'lever' | 'buttons') === 'buttons' ? 'buttons' : 'lever';
+let touchSteerTarget = 0; // raw lever value, smoothed into touchSteer each frame
 
 // ---------- Renderer / scene ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -730,6 +732,17 @@ function renderSetup(): void {
     diffWrap.appendChild(btn);
   });
 
+  const steerModeWrap = $('steer-mode-cards'); steerModeWrap.innerHTML = '';
+  const steerModes: ['lever' | 'buttons', string, string][] = [
+    ['lever', 'レバー（推奨）', 'ドラッグで連続的に旋回。離すと中央に戻る'],
+    ['buttons', 'ボタン', '◀ ▶ を押して旋回（従来方式）'],
+  ];
+  steerModes.forEach(([id, label, sub]) => {
+    const btn = makeCardButton(label, sub, id === touchSteerMode);
+    btn.addEventListener('click', () => { touchSteerMode = id; applySteerMode(); renderSetup(); });
+    steerModeWrap.appendChild(btn);
+  });
+
   const swatchWrap = $('color-swatches'); swatchWrap.innerHTML = '';
   KART_COLORS.forEach((c, i) => {
     const sw = document.createElement('button');
@@ -744,6 +757,17 @@ function renderSetup(): void {
 // ---------- Input bindings ----------
 bindKeyboard(input);
 if (isTouchDevice()) document.body.classList.add('touch');
+
+function applySteerMode(): void {
+  document.body.classList.toggle('steer-buttons', touchSteerMode === 'buttons');
+  localStorage.setItem('turbo-circuit-steer-mode', touchSteerMode);
+  hintEl.textContent = isTouchDevice()
+    ? (touchSteerMode === 'lever'
+      ? '左のレバーをドラッグで旋回（離すと中央に戻る） / 右: GAS・DRIFT・🎁'
+      : '左: ◀ ▶ で旋回 / 右: GAS・DRIFT・🎁 を押してください')
+    : 'W: アクセル / S: ブレーキ / A・D: 旋回 / Space: ドリフト / E: アイテム / R: リスポーン';
+}
+bindSteerLever($('lever-track'), $('lever-knob'), (v) => { touchSteerTarget = v; });
 
 const touchFlags: Record<string, boolean> = {};
 const touchSteerFromFlags = () => { touchSteer = (touchFlags.right ? 1 : 0) - (touchFlags.left ? 1 : 0); };
@@ -779,9 +803,7 @@ $('btn-mute').addEventListener('click', () => {
   $('btn-mute').textContent = sound.muted ? '🔇' : '🔊';
 });
 
-hintEl.textContent = isTouchDevice()
-  ? '左: ステアリング / 右: GAS・DRIFT・アイテム を押してください'
-  : 'W: アクセル / S: ブレーキ / A・D: 旋回 / Space: ドリフト / E: アイテム / R: リスポーン';
+applySteerMode();
 
 // ---------- Camera ----------
 const camPos = new THREE.Vector3(0, 8, -12);
@@ -833,6 +855,10 @@ function animate(): void {
   }
   if (input.item) { input.item = false; if (phase === 'racing') useItem(); }
   if (input.respawn) { input.respawn = false; if (phase === 'racing') respawnPlayer(); }
+
+  // Smooth the lever input (faster when returning to centre) so steering feels analog, not binary.
+  const steerRate = touchSteerTarget === 0 ? 16 : 11;
+  touchSteer += (touchSteerTarget - touchSteer) * Math.min(1, dt * steerRate);
 
   if (phase === 'countdown') {
     countdownLeft -= dt;

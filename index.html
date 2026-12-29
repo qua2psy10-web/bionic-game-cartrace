@@ -40,8 +40,16 @@
   <!-- Touch controls (shown on coarse-pointer devices only) -->
   <div id="touch-controls" aria-hidden="true">
     <div class="touch-left">
-      <button id="btn-left" class="touch-btn">◀</button>
-      <button id="btn-right" class="touch-btn">▶</button>
+      <div id="steer-lever">
+        <div id="lever-track" role="slider" aria-label="ステアリングレバー">
+          <div id="lever-knob"></div>
+        </div>
+        <div class="lever-label">◀ ステアリング ▶</div>
+      </div>
+      <div class="steer-btns">
+        <button id="btn-left" class="touch-btn">◀</button>
+        <button id="btn-right" class="touch-btn">▶</button>
+      </div>
     </div>
     <div class="touch-right">
       <button id="btn-item" class="touch-btn touch-item">🎁</button>
@@ -89,6 +97,10 @@
     <section id="difficulty-section" style="display:none">
       <h3>CPUの難易度</h3>
       <div id="difficulty-cards" class="card-row"></div>
+    </section>
+    <section>
+      <h3>タッチ操作（iPhone／iPad）</h3>
+      <div id="steer-mode-cards" class="card-row"></div>
     </section>
     <div class="setup-actions">
       <button id="btn-setup-start" class="primary-btn">🏁 レーススタート</button>
