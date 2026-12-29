@@ -943,6 +943,11 @@ window.addEventListener('resize', () => {
   get track() { return track; },
 };
 
+// Prevent iOS Safari double-tap / pinch zoom during play (viewport meta alone
+// is ignored by newer Safari for accessibility reasons).
+document.addEventListener('gesturestart', (e) => e.preventDefault());
+document.addEventListener('dblclick', (e) => e.preventDefault(), true);
+
 loadCourse(COURSES[0]);
 parkPlayerOnGrid();
 renderSetup();
