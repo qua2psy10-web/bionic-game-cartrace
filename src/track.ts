@@ -1,9 +1,10 @@
 import * as THREE from 'three';
+import type { CourseDef } from './courses';
 
 /**
- * Track definition: a closed Catmull-Rom spline ("Sunshine Beach" — flat for Phase 0).
- * The curve is pre-sampled into a fixed number of points so the game loop can find
- * the nearest point (and hence lateral distance / lap progress) cheaply.
+ * Track definition: a closed Catmull-Rom spline, pre-sampled into a fixed
+ * number of points so the game loop can find the nearest point (and hence
+ * lateral distance / lap progress) cheaply. Phase 1 courses are flat.
  */
 export interface BoostPad {
   /** Sample index the pad is centred on. */
@@ -13,6 +14,7 @@ export interface BoostPad {
 }
 
 export interface TrackData {
+  def: CourseDef;
   curve: THREE.CatmullRomCurve3;
   points: THREE.Vector3[];
   tangents: THREE.Vector3[];
@@ -26,15 +28,9 @@ export interface TrackData {
   boostPads: BoostPad[];
 }
 
-const CONTROL_POINTS: [number, number][] = [
-  [0, 0], [70, 10], [130, 45], [145, 105], [110, 160],
-  [55, 175], [0, 155], [-55, 165], [-115, 130], [-135, 70],
-  [-105, 10], [-60, -25], [-15, -15], [30, -30], [75, -20],
-];
-
-export function createTrack(halfWidth = 7): TrackData {
+export function createTrack(def: CourseDef, halfWidth = 7): TrackData {
   const curve = new THREE.CatmullRomCurve3(
-    CONTROL_POINTS.map(([x, z]) => new THREE.Vector3(x, 0, z)),
+    def.controlPoints.map(([x, z]) => new THREE.Vector3(x, 0, z)),
     true,
     'catmullrom',
     0.6,
@@ -64,17 +60,7 @@ export function createTrack(halfWidth = 7): TrackData {
     halfLength: 6,
   }));
 
-  return {
-    curve,
-    points,
-    tangents,
-    normals,
-    curvature,
-    length: curve.getLength(),
-    sampleCount,
-    halfWidth,
-    boostPads,
-  };
+  return { def, curve, points, tangents, normals, curvature, length: curve.getLength(), sampleCount, halfWidth, boostPads };
 }
 
 /** Result of locating a position on the track. */
@@ -164,15 +150,12 @@ function asphaltTexture(): THREE.CanvasTexture {
   const ctx = c.getContext('2d')!;
   ctx.fillStyle = '#4a4d57';
   ctx.fillRect(0, 0, 128, 256);
-  // subtle noise
   for (let i = 0; i < 500; i++) {
     ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.08)';
     ctx.fillRect(Math.random() * 128, Math.random() * 256, 2, 2);
   }
-  // centre dashes
   ctx.fillStyle = '#e8e4d8';
   ctx.fillRect(62, 20, 4, 60);
-  // edge lines
   ctx.fillStyle = '#f2c14e';
   ctx.fillRect(6, 0, 3, 256);
   ctx.fillRect(119, 0, 3, 256);
@@ -200,26 +183,24 @@ function checkeredTexture(): THREE.CanvasTexture {
 /** Create all static track meshes (road, shoulders, start line, boost pads, ground). */
 export function buildTrackMeshes(track: TrackData): THREE.Group {
   const group = new THREE.Group();
+  const def = track.def;
 
-  // Ground — light grass with a sandy feel (Sunshine Beach).
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(600, 600),
-    new THREE.MeshLambertMaterial({ color: 0x7dbb5a }),
+    new THREE.MeshLambertMaterial({ color: def.groundColor }),
   );
   ground.rotation.x = -Math.PI / 2;
   ground.position.y = -0.15;
   ground.receiveShadow = true;
   group.add(ground);
 
-  // Sandy shoulder just outside the asphalt.
   const shoulder = new THREE.Mesh(
     buildRibbon(track, track.halfWidth * 2 + 3.2, -0.05, 220),
-    new THREE.MeshLambertMaterial({ color: 0xe8d199 }),
+    new THREE.MeshLambertMaterial({ color: def.shoulderColor }),
   );
   shoulder.receiveShadow = true;
   group.add(shoulder);
 
-  // Asphalt.
   const road = new THREE.Mesh(
     buildRibbon(track, track.halfWidth * 2, 0, 220),
     new THREE.MeshLambertMaterial({ map: asphaltTexture() }),
@@ -227,7 +208,6 @@ export function buildTrackMeshes(track: TrackData): THREE.Group {
   road.receiveShadow = true;
   group.add(road);
 
-  // Start/finish line across the road at sample 0.
   const start = new THREE.Mesh(
     new THREE.PlaneGeometry(track.halfWidth * 2, 3),
     new THREE.MeshBasicMaterial({ map: checkeredTexture() }),
@@ -237,15 +217,10 @@ export function buildTrackMeshes(track: TrackData): THREE.Group {
   start.position.copy(track.points[0]).y = 0.03;
   group.add(start);
 
-  // Boost pads: glowing orange chevrons painted on the road.
   for (const pad of track.boostPads) {
     const padMesh = new THREE.Mesh(
       new THREE.PlaneGeometry(track.halfWidth * 1.6, 2.6),
-      new THREE.MeshBasicMaterial({
-        color: 0xff8c1a,
-        transparent: true,
-        opacity: 0.85,
-      }),
+      new THREE.MeshBasicMaterial({ color: 0xff8c1a, transparent: true, opacity: 0.85 }),
     );
     padMesh.rotation.x = -Math.PI / 2;
     padMesh.rotation.z = -Math.atan2(track.tangents[pad.index].x, track.tangents[pad.index].z) + Math.PI / 2;
@@ -256,73 +231,161 @@ export function buildTrackMeshes(track: TrackData): THREE.Group {
   return group;
 }
 
-/** Simple low-poly decoration: palms, beach umbrellas, clouds — placed away from the road. */
+function randomPointOutside(track: TrackData, margin = 7): THREE.Vector3 | null {
+  for (let attempt = 0; attempt < 12; attempt++) {
+    const p = new THREE.Vector3((Math.random() - 0.5) * 320, 0, (Math.random() - 0.5) * 320);
+    const loc = locateOnTrack(track, p, Math.floor(Math.random() * track.sampleCount));
+    if (Math.abs(loc.lateral) > track.halfWidth + margin) return p;
+  }
+  return null;
+}
+
+function makePalm(): THREE.Group {
+  const palm = new THREE.Group();
+  const trunk = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.22, 0.34, 4.2, 7),
+    new THREE.MeshLambertMaterial({ color: 0x8a5a33 }),
+  );
+  trunk.position.y = 2.1; trunk.castShadow = true;
+  palm.add(trunk);
+  const leafMat = new THREE.MeshLambertMaterial({ color: 0x2e8b47 });
+  for (let leaf = 0; leaf < 5; leaf++) {
+    const frond = new THREE.Mesh(new THREE.ConeGeometry(0.55, 2.4, 4), leafMat);
+    const a = (leaf / 5) * Math.PI * 2;
+    frond.position.set(Math.cos(a) * 1.0, 4.3, Math.sin(a) * 1.0);
+    frond.rotation.set(Math.sin(a) * 0.9, 0, -Math.cos(a) * 0.9);
+    frond.castShadow = true;
+    palm.add(frond);
+  }
+  return palm;
+}
+
+function makePine(snowy: boolean): THREE.Group {
+  const tree = new THREE.Group();
+  const trunk = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.25, 0.35, 1.6, 7),
+    new THREE.MeshLambertMaterial({ color: 0x6b4423 }),
+  );
+  trunk.position.y = 0.8; trunk.castShadow = true;
+  tree.add(trunk);
+  const green = new THREE.MeshLambertMaterial({ color: snowy ? 0x2f7d4f : 0x2e7d46 });
+  const layers = snowy ? [2.2, 3.2, 4.1] : [2.0, 2.9];
+  layers.forEach((y, i) => {
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(1.7 - i * 0.45, 1.9, 8), green);
+    cone.position.y = y; cone.castShadow = true;
+    tree.add(cone);
+  });
+  if (snowy) {
+    const cap = new THREE.Mesh(new THREE.ConeGeometry(0.9, 0.7, 8), new THREE.MeshLambertMaterial({ color: 0xffffff }));
+    cap.position.y = layers[layers.length - 1] + 0.7;
+    tree.add(cap);
+  }
+  return tree;
+}
+
+/** Theme-appropriate decorations, placed away from the road. */
 export function buildDecorations(track: TrackData, count = 46): THREE.Group {
   const group = new THREE.Group();
-  const trunkMat = new THREE.MeshLambertMaterial({ color: 0x8a5a33 });
-  const leafMat = new THREE.MeshLambertMaterial({ color: 0x2e8b47 });
-  const umbrellaMats = [0xff5d5d, 0x3aa6ff, 0xffc93c, 0x9b5de5].map(
-    (c) => new THREE.MeshLambertMaterial({ color: c }),
-  );
+  const theme = track.def.theme;
 
-  const randomPointOutside = (): THREE.Vector3 | null => {
-    for (let attempt = 0; attempt < 12; attempt++) {
-      const p = new THREE.Vector3((Math.random() - 0.5) * 320, 0, (Math.random() - 0.5) * 320);
-      const loc = locateOnTrack(track, p, Math.floor(Math.random() * track.sampleCount));
-      if (Math.abs(loc.lateral) > track.halfWidth + 7) return p;
-    }
-    return null;
-  };
-
-  for (let i = 0; i < count; i++) {
-    const p = randomPointOutside();
-    if (!p) continue;
-    if (i % 3 === 0) {
-      // Beach umbrella.
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 2.2, 6), trunkMat);
-      pole.position.set(p.x, 1.1, p.z);
-      pole.castShadow = true;
-      const canopy = new THREE.Mesh(
-        new THREE.ConeGeometry(1.7, 0.7, 8),
-        umbrellaMats[i % umbrellaMats.length],
-      );
-      canopy.position.set(p.x, 2.3, p.z);
-      canopy.castShadow = true;
-      group.add(pole, canopy);
-    } else {
-      // Palm tree: slightly tilted trunk + leaf disc.
-      const palm = new THREE.Group();
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.34, 4.2, 7), trunkMat);
-      trunk.position.y = 2.1;
-      trunk.castShadow = true;
-      palm.add(trunk);
-      for (let leaf = 0; leaf < 5; leaf++) {
-        const frond = new THREE.Mesh(new THREE.ConeGeometry(0.55, 2.4, 4), leafMat);
-        const a = (leaf / 5) * Math.PI * 2;
-        frond.position.set(Math.cos(a) * 1.0, 4.3, Math.sin(a) * 1.0);
-        frond.rotation.set(Math.sin(a) * 0.9, 0, -Math.cos(a) * 0.9);
-        frond.castShadow = true;
-        palm.add(frond);
+  if (theme === 'beach') {
+    const umbrellaMats = [0xff5d5d, 0x3aa6ff, 0xffc93c, 0x9b5de5].map(
+      (c) => new THREE.MeshLambertMaterial({ color: c }),
+    );
+    const poleMat = new THREE.MeshLambertMaterial({ color: 0x8a5a33 });
+    for (let i = 0; i < count; i++) {
+      const p = randomPointOutside(track);
+      if (!p) continue;
+      if (i % 3 === 0) {
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 2.2, 6), poleMat);
+        pole.position.set(p.x, 1.1, p.z); pole.castShadow = true;
+        const canopy = new THREE.Mesh(new THREE.ConeGeometry(1.7, 0.7, 8), umbrellaMats[i % umbrellaMats.length]);
+        canopy.position.set(p.x, 2.3, p.z); canopy.castShadow = true;
+        group.add(pole, canopy);
+      } else {
+        const palm = makePalm();
+        palm.position.copy(p);
+        palm.rotation.y = Math.random() * Math.PI * 2;
+        group.add(palm);
       }
-      palm.position.copy(p);
-      palm.rotation.y = Math.random() * Math.PI * 2;
-      group.add(palm);
+    }
+  } else if (theme === 'snow') {
+    for (let i = 0; i < count; i++) {
+      const p = randomPointOutside(track);
+      if (!p) continue;
+      const tree = makePine(true);
+      tree.position.copy(p);
+      tree.scale.setScalar(0.9 + Math.random() * 0.5);
+      group.add(tree);
+    }
+  } else if (theme === 'jungle') {
+    for (let i = 0; i < count; i++) {
+      const p = randomPointOutside(track);
+      if (!p) continue;
+      if (i % 4 === 0) {
+        const bush = new THREE.Mesh(
+          new THREE.SphereGeometry(1.1 + Math.random() * 0.7, 8, 6),
+          new THREE.MeshLambertMaterial({ color: 0x3d9e4d }),
+        );
+        bush.position.set(p.x, 0.7, p.z);
+        bush.scale.y = 0.75; bush.castShadow = true;
+        group.add(bush);
+      } else {
+        const tree = makePine(false);
+        tree.position.copy(p);
+        tree.scale.setScalar(1.1 + Math.random() * 0.4);
+        group.add(tree);
+      }
+    }
+  } else {
+    // Neon city: buildings with glowing neon tops + street lamps along the road.
+    const neonColors = [0xff2e88, 0x00e5ff, 0xffd23c, 0x9b5de5, 0x2ee6a8];
+    for (let i = 0; i < 18; i++) {
+      const p = randomPointOutside(track, 12);
+      if (!p) continue;
+      const h = 6 + Math.random() * 12;
+      const building = new THREE.Mesh(
+        new THREE.BoxGeometry(6 + Math.random() * 5, h, 6 + Math.random() * 5),
+        new THREE.MeshLambertMaterial({ color: 0x232b3d }),
+      );
+      building.position.set(p.x, h / 2, p.z);
+      building.castShadow = true;
+      const glow = new THREE.Mesh(
+        new THREE.BoxGeometry(building.geometry.parameters.width + 0.4, 0.4, building.geometry.parameters.depth + 0.4),
+        new THREE.MeshBasicMaterial({ color: neonColors[i % neonColors.length] }),
+      );
+      glow.position.set(p.x, h + 0.2, p.z);
+      group.add(building, glow);
+    }
+    const lampMat = new THREE.MeshLambertMaterial({ color: 0x9aa3b2 });
+    for (let s = 0; s < track.sampleCount; s += 90) {
+      const side = (s / 90) % 2 === 0 ? 1 : -1;
+      const p = track.points[s];
+      const nrm = track.normals[s];
+      const x = p.x + nrm.x * side * (track.halfWidth + 3.5);
+      const z = p.z + nrm.z * side * (track.halfWidth + 3.5);
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 4.2, 6), lampMat);
+      pole.position.set(x, 2.1, z);
+      const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.35, 10, 8), new THREE.MeshBasicMaterial({ color: 0xfff2b0 }));
+      lamp.position.set(x, 4.3, z);
+      group.add(pole, lamp);
     }
   }
 
-  // Clouds drifting high above.
-  const cloudMat = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.92 });
-  for (let i = 0; i < 7; i++) {
-    const cloud = new THREE.Group();
-    for (let j = 0; j < 3; j++) {
-      const puff = new THREE.Mesh(new THREE.SphereGeometry(3 + Math.random() * 2, 10, 8), cloudMat);
-      puff.position.set(j * 4 - 4, Math.random() * 0.8, Math.random() * 2);
-      puff.scale.y = 0.55;
-      cloud.add(puff);
+  // Clouds (not for the night course).
+  if (theme !== 'night') {
+    const cloudMat = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.92 });
+    for (let i = 0; i < 7; i++) {
+      const cloud = new THREE.Group();
+      for (let j = 0; j < 3; j++) {
+        const puff = new THREE.Mesh(new THREE.SphereGeometry(3 + Math.random() * 2, 10, 8), cloudMat);
+        puff.position.set(j * 4 - 4, Math.random() * 0.8, Math.random() * 2);
+        puff.scale.y = 0.55;
+        cloud.add(puff);
+      }
+      cloud.position.set((Math.random() - 0.5) * 400, 42 + Math.random() * 10, (Math.random() - 0.5) * 400);
+      group.add(cloud);
     }
-    cloud.position.set((Math.random() - 0.5) * 400, 42 + Math.random() * 10, (Math.random() - 0.5) * 400);
-    group.add(cloud);
   }
-
   return group;
 }

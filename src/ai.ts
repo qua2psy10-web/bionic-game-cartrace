@@ -16,6 +16,10 @@ export class AiDriver {
   /** Seconds of "boost" remaining (triggered on straights). */
   private boostTime = 0;
   private boostCooldown = 0;
+  /** Seconds of Lightning slow remaining. */
+  slowTime = 0;
+  /** Cooldown for the AI's own simple item behaviour. */
+  itemCooldown = 8 + Math.random() * 8;
 
   constructor(private track: TrackData, startIndex: number, skill: number, laneOffset: number) {
     this.progress = startIndex;
@@ -27,6 +31,17 @@ export class AiDriver {
 
   /** Advance the driver; returns current speed for collision checks. */
   update(dt: number, state: KartState, playerProgress: number): number {
+    // Spun out: stop, wobble the visual, and wait it out.
+    if (state.spinTime > 0) {
+      state.spinTime -= dt;
+      state.spinAngle += dt * 12;
+      state.speed = 0;
+      state.visual.group.position.copy(state.position);
+      state.visual.group.rotation.y = state.heading + state.spinAngle;
+      if (state.spinTime <= 0) state.spinAngle = 0;
+      return 0;
+    }
+    if (this.slowTime > 0) this.slowTime -= dt;
     const n = this.track.sampleCount;
     const idx = Math.floor(this.progress) % n;
 
@@ -40,6 +55,7 @@ export class AiDriver {
       : gap < -80 ? 1 - Math.min(0.05, -gap * 0.0004) * this.aggression : 1;
 
     let target = Math.min(targetCorner, this.maxSpeed * rubber);
+    if (this.slowTime > 0) target *= 0.55;
     if (this.boostTime > 0) { this.boostTime -= dt; target *= 1.22; }
     else if ((this.boostCooldown -= dt) <= 0 && this.track.curvature[lookIdx] < 0.012) {
       this.boostTime = 1.1; this.boostCooldown = 4 + Math.random() * 4;
@@ -63,6 +79,8 @@ export class AiDriver {
     state.totalProgress = this.progress;
     state.lap = Math.floor(this.progress / n) + 1;
     state.finished = this.progress >= n * 3;
+    state.visual.group.position.copy(state.position);
+    state.visual.group.rotation.y = state.heading + state.spinAngle;
     state.visual.setSteer(Math.sin(this.progress * 0.02 + 1) * 0.25);
     state.visual.setFlames(this.boostTime > 0, false);
     return speed;

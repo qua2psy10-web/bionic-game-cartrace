@@ -49,6 +49,11 @@ export class SoundEngine {
     this.beep(final ? 880 : 440, final ? 0.5 : 0.18, 'square', 0.14);
   }
 
+  pickup(): void {
+    this.beep(980, 0.12, 'sine', 0.1);
+    this.beep(1320, 0.16, 'sine', 0.1, 0.07);
+  }
+
   boost(): void {
     this.beep(220, 0.35, 'sawtooth', 0.07);
     this.beep(660, 0.3, 'sine', 0.08, 0.05);

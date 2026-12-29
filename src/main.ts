@@ -1,17 +1,22 @@
 import * as THREE from 'three';
 import './style.css';
-import { createTrack, buildTrackMeshes, buildDecorations, locateOnTrack, forwardDelta, type TrackData } from './track';
+import {
+  createTrack, buildTrackMeshes, buildDecorations, locateOnTrack, forwardDelta,
+  type TrackData,
+} from './track';
+import { COURSES, type CourseDef } from './courses';
 import { buildKart, createKartState, KART_COLORS, type KartState, type KartVisual } from './kart';
+import { RACERS, DIFFICULTY_SKILL, type RacerDef, type Mode, type Difficulty } from './racers';
+import { ITEM_DEFS, drawItem } from './items';
 import { createInput, bindKeyboard, bindTouchButton, isTouchDevice, type InputState } from './input';
 import { AiDriver } from './ai';
 import { SoundEngine } from './audio';
 
 const LAPS = 3;
-const PLAYER_MAX_SPEED = 38; // m/s ≈ 137 km/h
-const ACCEL = 24;
-const BRAKE_DECEL = 36;
 const DRAG = 1.6; // passive deceleration (m/s^2)
+const BRAKE_DECEL = 36;
 const OFFROAD_MAX_FACTOR = 0.55;
+const GP_POINTS = [10, 9, 8, 7, 6, 5, 4, 3];
 
 interface Racer {
   state: KartState;
@@ -20,13 +25,21 @@ interface Racer {
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
-const track: TrackData = createTrack();
+let track: TrackData = createTrack(COURSES[0]);
 const input: InputState = createInput();
 const sound = new SoundEngine();
 
+// ---------- Selection (setup screen) ----------
+let selectedRacer: RacerDef = RACERS[0];
+let selectedCourse: CourseDef = COURSES[0];
+let selectedMode: Mode = 'quick';
+let selectedDifficulty: Difficulty = 'normal';
+let selectedColorIndex = 0; // index into KART_COLORS; kept in sync with the racer by default
+
+// ---------- Renderer / scene ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 const isMobile = isTouchDevice() || window.innerWidth < 900;
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, isMobile ? 2 : 2));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -36,14 +49,14 @@ renderer.toneMappingExposure = 1.05;
 document.getElementById('game')!.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x87c5eb);
-scene.fog = new THREE.Fog(0x87c5eb, 140, 380);
+scene.background = new THREE.Color(selectedCourse.skyColor);
+scene.fog = new THREE.Fog(selectedCourse.fogColor, 140, 380);
 
 const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.1, 800);
 
-const hemi = new THREE.HemisphereLight(0xbfe3ff, 0x7dbb5a, 1.15);
+const hemi = new THREE.HemisphereLight(0xbfe3ff, 0x7dbb5a, selectedCourse.hemiIntensity);
 scene.add(hemi);
-const sun = new THREE.DirectionalLight(0xfff2d0, 2.4);
+const sun = new THREE.DirectionalLight(selectedCourse.sunColor, selectedCourse.sunIntensity);
 sun.castShadow = true;
 sun.shadow.mapSize.setScalar(isMobile ? 1024 : 2048);
 sun.shadow.camera.left = -55; sun.shadow.camera.right = 55;
@@ -53,33 +66,57 @@ sun.shadow.camera.far = 260;
 sun.shadow.bias = -0.0004;
 scene.add(sun, sun.target);
 
-scene.add(buildTrackMeshes(track));
-scene.add(buildDecorations(track));
-
-// ---------- Racers ----------
-const playerVisual: KartVisual = buildKart(KART_COLORS[0].body, KART_COLORS[0].driver);
+// ---------- Player / AI visuals ----------
+let playerVisual: KartVisual = buildKart(selectedRacer.bodyColor, selectedRacer.driverColor);
 scene.add(playerVisual.group);
 
-interface AiSpec { colorIndex: number; skill: number; lane: number }
-const AI_SPECS: AiSpec[] = [
-  { colorIndex: 1, skill: 0.55, lane: -2.6 },
-  { colorIndex: 2, skill: 0.45, lane: 2.6 },
-  { colorIndex: 3, skill: 0.7, lane: -1.2 },
-  { colorIndex: 4, skill: 0.6, lane: 1.2 },
-  { colorIndex: 5, skill: 0.8, lane: -3.4 },
-  { colorIndex: 6, skill: 0.5, lane: 3.4 },
-  { colorIndex: 7, skill: 0.65, lane: 0 },
-];
-const aiVisuals: KartVisual[] = AI_SPECS.map((spec) => {
-  const v = buildKart(KART_COLORS[spec.colorIndex].body, KART_COLORS[spec.colorIndex].driver);
+const aiVisuals: KartVisual[] = KART_COLORS.map((c) => {
+  const v = buildKart(c.body, c.driver);
+  v.group.visible = false;
   scene.add(v.group);
   return v;
 });
 
-let racers: Racer[] = [];
-let player: KartState = createKartState(new THREE.Vector3(), 0, playerVisual);
+function setPlayerVisual(): void {
+  const palette = KART_COLORS[selectedColorIndex];
+  scene.remove(playerVisual.group);
+  playerVisual = buildKart(palette.body, selectedRacer.driverColor);
+  scene.add(playerVisual.group);
+}
 
-type Phase = 'title' | 'countdown' | 'racing' | 'paused' | 'finished';
+let worldGroup: THREE.Group | null = null;
+let itemBoxes: { mesh: THREE.Mesh; index: number; cooldown: number }[] = [];
+let hazards: { kind: 'banana' | 'oil'; mesh: THREE.Mesh; active: boolean }[] = [];
+let zap: { mesh: THREE.Mesh; target: Racer | null; dir: THREE.Vector3; life: number } | null = null;
+
+function disposeGroup(group: THREE.Group): void {
+  group.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (mesh.geometry) mesh.geometry.dispose();
+    const mat = (mesh.material as THREE.Material | THREE.Material[] | undefined);
+    if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+    else if (mat) mat.dispose();
+  });
+}
+
+function loadCourse(def: CourseDef): void {
+  track = createTrack(def);
+  if (worldGroup) { scene.remove(worldGroup); disposeGroup(worldGroup); }
+  worldGroup = new THREE.Group();
+  worldGroup.add(buildTrackMeshes(track));
+  worldGroup.add(buildDecorations(track));
+  scene.add(worldGroup);
+  scene.background = new THREE.Color(def.skyColor);
+  scene.fog = new THREE.Fog(def.fogColor, 140, 380);
+  sun.intensity = def.sunIntensity;
+  sun.color.set(def.sunColor);
+  hemi.intensity = def.hemiIntensity;
+  buildItemBoxes();
+  updateMinimapBounds();
+}
+
+// ---------- Race state ----------
+type Phase = 'title' | 'setup' | 'countdown' | 'racing' | 'paused' | 'finished';
 let phase: Phase = 'title';
 let phaseBeforePause: Phase = 'racing';
 let countdownLeft = 0;
@@ -90,6 +127,11 @@ let bestLap: number | null = null;
 let touchSteer = 0;
 let fpsAccum = 0; let fpsFrames = 0; let fpsTimer = 0;
 
+let racers: Racer[] = [];
+let player: KartState = createKartState(new THREE.Vector3(), 0, playerVisual);
+let gpLeg = 0;
+let gpPoints: number[] = [];
+
 function placeOnGrid(state: KartState, gridIndex: number): void {
   const n = track.sampleCount;
   const idx = (n - 16 - gridIndex * 8) % n;
@@ -99,44 +141,91 @@ function placeOnGrid(state: KartState, gridIndex: number): void {
   state.position.set(p.x + nrm.x * lateral, 0, p.z + nrm.z * lateral);
   state.heading = Math.atan2(track.tangents[idx].x, track.tangents[idx].z);
   state.speed = 0; state.driftCharge = 0; state.boostTime = 0; state.finished = false;
+  state.spinTime = 0; state.spinAngle = 0; state.starTime = 0; state.coinTime = 0; state.item = null;
   state.totalProgress = idx - n; // just behind the start line
   state.lap = 1; state.trackIndex = idx; state.padCooldown.clear();
 }
 
+function currentCourse(): CourseDef {
+  return selectedMode === 'grandprix' ? COURSES[gpLeg] : selectedCourse;
+}
+
 function setupRace(): void {
+  const def = currentCourse();
+  loadCourse(def);
   player = createKartState(new THREE.Vector3(), 0, playerVisual);
+  playerVisual.group.visible = true;
   racers = [{ state: player, ai: null }];
-  AI_SPECS.forEach((spec, i) => {
-    const state = createKartState(new THREE.Vector3(), 0, aiVisuals[i]);
-    // Player takes grid slot 3; AIs fill the rest in order.
-    const gridSlot = i < 3 ? i : i + 1;
-    placeOnGrid(state, gridSlot);
-    const driver = new AiDriver(track, state.trackIndex, spec.skill, spec.lane);
-    racers.push({ state, ai: driver });
-  });
+
+  if (selectedMode !== 'timeattack') {
+    const [lo, hi] = selectedMode === 'cpu'
+      ? DIFFICULTY_SKILL[selectedDifficulty]
+      : DIFFICULTY_SKILL.normal;
+    const lanes = [-2.6, 2.6, -1.2, 1.2, -3.4, 3.4, 0];
+    for (let i = 0; i < 7; i++) {
+      const visual = aiVisuals[(i + 1) % aiVisuals.length];
+      visual.group.visible = true;
+      const state = createKartState(new THREE.Vector3(), 0, visual);
+      const gridSlot = i < 3 ? i : i + 1; // player takes slot 3
+      placeOnGrid(state, gridSlot);
+      const skill = lo + Math.random() * (hi - lo);
+      racers.push({ state, ai: new AiDriver(track, state.trackIndex, skill, lanes[i]) });
+    }
+  } else {
+    for (const v of aiVisuals) v.group.visible = false;
+  }
+
   placeOnGrid(player, 3);
+  hazards = [];
+  zap = null;
   raceTime = 0; lapStartTime = 0; bestLap = null;
   syncVisual(player);
   for (const r of racers) if (r.ai) syncVisual(r.state);
   updateHud();
 }
 
+function parkPlayerOnGrid(): void {
+  // Menu backdrop: park the player kart at the start line.
+  const state = createKartState(new THREE.Vector3(), 0, playerVisual);
+  placeOnGrid(state, 3);
+  player = state;
+  playerVisual.group.visible = true;
+  for (const v of aiVisuals) v.group.visible = false;
+  syncVisual(player);
+}
+
 function syncVisual(state: KartState): void {
   state.visual.group.position.copy(state.position);
-  state.visual.group.rotation.set(0, state.heading, 0);
+  state.visual.group.rotation.set(0, state.heading + state.spinAngle, 0);
 }
 
 // ---------- Player physics ----------
-let playerStuckTime = 0;
+function spinPlayer(seconds: number): void {
+  if (player.starTime > 0 || player.spinTime > 0) return;
+  player.spinTime = seconds;
+  sound.bump();
+}
 
 function updatePlayer(dt: number): void {
   const steerInput = input.steer !== 0 ? input.steer : touchSteer;
+  const stats = selectedRacer;
 
-  // Boost timers / pad cooldowns tick down.
   if (player.boostTime > 0) player.boostTime -= dt;
+  if (player.starTime > 0) player.starTime -= dt;
+  if (player.coinTime > 0) player.coinTime -= dt;
   for (const [k, v] of [...player.padCooldown]) {
     const remaining = v - dt;
     if (remaining <= 0) player.padCooldown.delete(k); else player.padCooldown.set(k, remaining);
+  }
+
+  // Spinning: no control, decay to a stop, visual whirl.
+  if (player.spinTime > 0) {
+    player.spinTime -= dt;
+    player.spinAngle += dt * 12;
+    player.speed = Math.max(0, player.speed - 40 * dt);
+    syncVisual(player);
+    if (player.spinTime <= 0) player.spinAngle = 0;
+    return;
   }
 
   const wantsDrift = input.drift && Math.abs(steerInput) > 0.15 && player.speed > 8 && !player.finished;
@@ -152,32 +241,26 @@ function updatePlayer(dt: number): void {
   const boosting = player.boostTime > 0;
   const loc = locateOnTrack(track, player.position, player.trackIndex);
   const onRoad = Math.abs(loc.lateral) <= track.halfWidth;
-  const maxSpeed = PLAYER_MAX_SPEED * (boosting ? player.boostPower : 1) * (onRoad ? 1 : OFFROAD_MAX_FACTOR);
+  const maxSpeed = stats.maxSpeed * (boosting ? player.boostPower : 1) * (player.coinTime > 0 ? 1.08 : 1) * (onRoad ? 1 : OFFROAD_MAX_FACTOR);
+  const accel = stats.accel * (boosting ? 1.5 : 1) * (player.coinTime > 0 ? 1.15 : 1);
 
-  if (input.accel && !player.finished) {
-    player.speed += (boosting ? ACCEL * 1.5 : ACCEL) * dt;
-  }
-  if (input.brake) {
-    player.speed -= BRAKE_DECEL * dt;
-  }
-  // Passive drag, stronger off-road and while drifting.
+  if (input.accel && !player.finished) player.speed += accel * dt;
+  if (input.brake) player.speed -= BRAKE_DECEL * dt;
   const drag = DRAG + (onRoad ? 0 : 6) + (player.drifting ? 2.2 : 0);
   player.speed -= Math.sign(player.speed) * Math.min(Math.abs(player.speed), drag * dt);
   player.speed = THREE.MathUtils.clamp(player.speed, -6, maxSpeed);
 
-  const speedFactor = THREE.MathUtils.clamp(Math.abs(player.speed) / PLAYER_MAX_SPEED, 0, 1);
-  const steerRate = (1.85 - speedFactor * 0.55) * (player.drifting ? 1.5 : 1);
+  const speedFactor = THREE.MathUtils.clamp(Math.abs(player.speed) / stats.maxSpeed, 0, 1);
+  const steerRate = (stats.steer - speedFactor * 0.55) * (player.drifting ? 1.5 : 1);
   if (Math.abs(player.speed) > 0.5) {
-    // NOTE: the camera looks along +Z, so on screen "right" is world -X.
-    // Increasing heading turns forward toward +X (screen-left), so the
-    // steering input must be subtracted to make right turn right.
+    // Camera looks along forward, so on screen "right" is the -perpendicular
+    // side: increasing heading turns screen-left, hence subtract.
     player.heading -= steerInput * steerRate * dt * Math.sign(player.speed);
   }
 
   const forward = new THREE.Vector3(Math.sin(player.heading), 0, Math.cos(player.heading));
   player.position.addScaledVector(forward, player.speed * dt);
 
-  // Re-locate after moving: update progress / lap / barriers.
   const after = locateOnTrack(track, player.position, loc.index);
   const delta = forwardDelta(loc.index, after.index, track.sampleCount);
   if (Math.abs(delta) <= track.sampleCount / 4) player.totalProgress += delta;
@@ -185,12 +268,16 @@ function updatePlayer(dt: number): void {
   const newLap = Math.min(LAPS, Math.max(1, Math.floor(player.totalProgress / track.sampleCount) + 1));
   if (newLap !== player.lap) {
     const lapTime = raceTime - lapStartTime;
-    if (newLap > 1 && lapTime > 5) bestLap = bestLap === null ? lapTime : Math.min(bestLap, lapTime);
+    if (newLap > 1 && lapTime > 5) {
+      bestLap = bestLap === null ? lapTime : Math.min(bestLap, lapTime);
+      const key = `turbo-circuit-best-lap-${track.def.id}`;
+      const prev = Number(localStorage.getItem(key) ?? 'Infinity');
+      if (lapTime < prev) localStorage.setItem(key, String(lapTime));
+    }
     lapStartTime = raceTime;
     player.lap = newLap;
   }
 
-  // Barrier: never leave the road edge by more than 1.2 m.
   if (Math.abs(after.lateral) > track.halfWidth + 1.2) {
     const centre = track.points[after.index];
     const nrm = track.normals[after.index];
@@ -200,7 +287,6 @@ function updatePlayer(dt: number): void {
     player.speed = Math.min(player.speed, 11);
   }
 
-  // Boost pads.
   for (const pad of track.boostPads) {
     if (player.padCooldown.has(pad.index) || !onRoad) continue;
     const dist = Math.abs(forwardDelta(pad.index, after.index, track.sampleCount));
@@ -208,8 +294,6 @@ function updatePlayer(dt: number): void {
       player.boostTime = 1.4; player.boostPower = 1.3; player.padCooldown.set(pad.index, 2.5); sound.boost();
     }
   }
-
-  if (player.speed < 0.5 && input.accel) playerStuckTime += dt; else playerStuckTime = 0;
 
   syncVisual(player);
   player.visual.setSteer(-steerInput * 0.45); // wheel pivot: +rotation = screen-left
@@ -231,15 +315,176 @@ function respawnPlayer(): void {
   syncVisual(player);
 }
 
-// Kart-vs-kart: simple circle push-out against AIs (player is the only interactive kart).
+// ---------- Items ----------
+function buildItemBoxes(): void {
+  itemBoxes = [];
+  const fractions = [0.06, 0.18, 0.32, 0.45, 0.58, 0.7, 0.83, 0.94];
+  for (const f of fractions) {
+    const index = Math.round(f * track.sampleCount) % track.sampleCount;
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(1.7, 1.7, 0.45),
+      new THREE.MeshBasicMaterial({ color: 0xffc93c, transparent: true, opacity: 0.9 }),
+    );
+    mesh.position.copy(track.points[index]).y = 1.25;
+    worldGroup?.add(mesh);
+    itemBoxes.push({ mesh, index, cooldown: 0 });
+  }
+}
+
+function playerRank(): number {
+  return [...racers].sort((a, b) => b.state.totalProgress - a.state.totalProgress).indexOf(racers[0]) + 1;
+}
+
+function updateItemBoxes(dt: number, elapsed: number): void {
+  for (const [i, box] of itemBoxes.entries()) {
+    if (box.cooldown > 0) {
+      box.cooldown -= dt;
+      box.mesh.visible = box.cooldown <= 0;
+      continue;
+    }
+    box.mesh.rotation.y += dt * 2;
+    box.mesh.position.y = 1.25 + Math.sin(elapsed * 3 + i) * 0.15;
+    if (player.position.distanceTo(box.mesh.position) < 2.3 && player.item === null) {
+      player.item = drawItem(playerRank());
+      box.cooldown = 3;
+      box.mesh.visible = false;
+      sound.pickup();
+    }
+  }
+}
+
+function dropHazard(kind: 'banana' | 'oil', position: THREE.Vector3): void {
+  const mesh = kind === 'banana'
+    ? new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.16, 8, 12, Math.PI), new THREE.MeshLambertMaterial({ color: 0xffd23c }))
+    : new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.5, 0.08, 16), new THREE.MeshLambertMaterial({ color: 0x1a1a1f }));
+  if (kind === 'banana') { mesh.rotation.x = Math.PI / 2; mesh.position.y = 0.35; }
+  else mesh.position.y = 0.06;
+  mesh.position.x = position.x;
+  mesh.position.z = position.z;
+  scene.add(mesh);
+  hazards.push({ kind, mesh, active: true });
+}
+
+function dropBehind(kind: 'banana' | 'oil'): void {
+  const back = new THREE.Vector3(Math.sin(player.heading), 0, Math.cos(player.heading)).multiplyScalar(-2.2);
+  dropHazard(kind, player.position.clone().add(back));
+}
+
+function spawnZap(): void {
+  if (zap) return;
+  const mesh = new THREE.Mesh(
+    new THREE.SphereGeometry(0.45, 12, 10),
+    new THREE.MeshBasicMaterial({ color: 0xffd23c }),
+  );
+  mesh.position.copy(player.position).y = 1;
+  scene.add(mesh);
+  // Target the nearest AI ahead (within 200 samples), else fly straight.
+  const candidates = racers
+    .filter((r) => r.ai && r.state.totalProgress > player.totalProgress && r.state.totalProgress - player.totalProgress < 200)
+    .sort((a, b) => a.state.totalProgress - b.state.totalProgress);
+  zap = {
+    mesh,
+    target: candidates[0] ?? null,
+    dir: new THREE.Vector3(Math.sin(player.heading), 0, Math.cos(player.heading)),
+    life: 4,
+  };
+}
+
+function updateZap(dt: number): void {
+  if (!zap) return;
+  zap.life -= dt;
+  const speed = 30;
+  if (zap.target && zap.target.state.spinTime <= 0) {
+    const toTarget = zap.target.state.position.clone().sub(zap.mesh.position);
+    toTarget.y = 0;
+    if (toTarget.lengthSq() > 0.01) zap.dir.copy(toTarget.normalize());
+  }
+  zap.mesh.position.addScaledVector(zap.dir, speed * dt);
+  zap.mesh.position.y = 1 + Math.sin(zap.mesh.position.x * 2) * 0.1;
+  for (const r of racers) {
+    if (r.ai && r.state.position.distanceTo(zap.mesh.position) < 1.8) {
+      r.state.spinTime = 1.2;
+      scene.remove(zap.mesh);
+      zap = null;
+      sound.bump();
+      return;
+    }
+  }
+  if (zap.life <= 0) { scene.remove(zap.mesh); zap = null; }
+}
+
+function updateHazards(): void {
+  for (const h of hazards) {
+    if (!h.active) continue;
+    const hitRadius = h.kind === 'banana' ? 1.3 : 1.7;
+    if (player.starTime <= 0 && player.position.distanceTo(h.mesh.position) < hitRadius) {
+      spinPlayer(h.kind === 'banana' ? 1.1 : 0.9);
+      h.active = false;
+      scene.remove(h.mesh);
+      continue;
+    }
+    for (const r of racers) {
+      if (r.ai && r.state.position.distanceTo(h.mesh.position) < hitRadius) {
+        r.state.spinTime = 1.1;
+        h.active = false;
+        scene.remove(h.mesh);
+        break;
+      }
+    }
+  }
+}
+
+function useItem(): void {
+  if (!player.item || phase !== 'racing') return;
+  const item = player.item;
+  player.item = null;
+  sound.boost();
+  switch (item) {
+    case 'turbo': player.boostTime = 2.2; player.boostPower = 1.35; break;
+    case 'star': player.starTime = 3.5; player.boostTime = 1.5; player.boostPower = 1.25; break;
+    case 'zap': spawnZap(); break;
+    case 'banana': dropBehind('banana'); break;
+    case 'lightning':
+      for (const r of racers) if (r.ai) r.ai.slowTime = 2.5;
+      player.boostTime = 1.5; player.boostPower = 1.3;
+      break;
+    case 'oil': dropBehind('oil'); break;
+    case 'coin': player.coinTime = 10; break;
+  }
+}
+
+/** Simple AI item behaviour: zap the player when close behind, drop bananas when ahead. */
+function updateAiItems(dt: number): void {
+  if (selectedMode === 'timeattack') return;
+  for (const r of racers) {
+    if (!r.ai) continue;
+    r.ai.itemCooldown -= dt;
+    if (r.ai.itemCooldown > 0) continue;
+    r.ai.itemCooldown = 9 + Math.random() * 9;
+    const gap = player.totalProgress - r.state.totalProgress; // >0: AI is behind
+    if (gap > 15 && gap < 160 && player.starTime <= 0) {
+      spinPlayer(1.1);
+    } else if (gap < -20 && gap > -90) {
+      const behind = new THREE.Vector3(Math.sin(r.state.heading), 0, Math.cos(r.state.heading)).multiplyScalar(-5);
+      dropHazard('banana', r.state.position.clone().add(behind));
+    }
+  }
+}
+
 function resolveKartCollisions(): void {
   for (const r of racers) {
     if (!r.ai) continue;
     const d = player.position.distanceTo(r.state.position);
     if (d > 0.01 && d < 2.1) {
-      const push = player.position.clone().sub(r.state.position).normalize().multiplyScalar(2.1 - d);
-      player.position.add(push);
-      player.speed *= 0.82;
+      if (player.starTime > 0) {
+        // Starlight: shove the AI backwards.
+        r.ai!.progress -= 4;
+        r.state.speed = Math.max(0, r.state.speed - 8);
+      } else {
+        const push = player.position.clone().sub(r.state.position).normalize().multiplyScalar(2.1 - d);
+        player.position.add(push);
+        player.speed *= 0.82;
+      }
     }
   }
 }
@@ -252,21 +497,27 @@ const speedEl = $('speed');
 const timeEl = $('time');
 const gaugeEl = $('gauge-fill');
 const gaugeLabelEl = $('gauge-label');
+const itemSlotEl = $('item-slot');
 const minimap = $('minimap') as HTMLCanvasElement;
 const centerMsg = $('center-msg');
 const titleEl = $('title-screen');
+const setupEl = $('setup-screen');
 const finishEl = $('finish-screen');
 const pauseEl = $('pause-screen');
 const finishTitle = $('finish-title');
 const finishDetail = $('finish-detail');
+const standingsEl = $('standings');
 const hintEl = $('hint');
 const bestLapEl = $('best-lap');
 
+let mmBounds = { minX: 0, maxX: 1, minZ: 0, maxZ: 1 };
+function updateMinimapBounds(): void {
+  mmBounds = track.points.reduce(
+    (b, p) => ({ minX: Math.min(b.minX, p.x), maxX: Math.max(b.maxX, p.x), minZ: Math.min(b.minZ, p.z), maxZ: Math.max(b.maxZ, p.z) }),
+    { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity },
+  );
+}
 const mmCtx = minimap.getContext('2d')!;
-const mmBounds = track.points.reduce(
-  (b, p) => ({ minX: Math.min(b.minX, p.x), maxX: Math.max(b.maxX, p.x), minZ: Math.min(b.minZ, p.z), maxZ: Math.max(b.maxZ, p.z) }),
-  { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity },
-);
 function mmPoint(p: THREE.Vector3): [number, number] {
   const pad = 10;
   const x = pad + ((p.x - mmBounds.minX) / (mmBounds.maxX - mmBounds.minX)) * (minimap.width - pad * 2);
@@ -305,13 +556,25 @@ function formatTime(s: number): string {
 function updateHud(): void {
   const sorted = [...racers].sort((a, b) => b.state.totalProgress - a.state.totalProgress);
   const rank = sorted.indexOf(racers[0]) + 1;
-  posEl.textContent = `${rank} / ${racers.length}`;
+  posEl.textContent = selectedMode === 'timeattack' ? 'TIME ATTACK' : `${rank} / ${racers.length}`;
   lapEl.textContent = `${Math.min(player.lap, LAPS)} / ${LAPS}`;
   speedEl.textContent = String(Math.round(Math.abs(player.speed) * 3.6));
   timeEl.textContent = formatTime(raceTime);
   bestLapEl.textContent = bestLap !== null ? `ベストラップ ${formatTime(bestLap)}` : '';
 
-  if (player.boostTime > 0) {
+  if (player.item) {
+    itemSlotEl.innerHTML = `${ITEM_DEFS[player.item].icon}<small>${ITEM_DEFS[player.item].japaneseName}</small>`;
+  } else {
+    itemSlotEl.innerHTML = '🎁<small>空</small>';
+  }
+
+  if (player.spinTime > 0) {
+    gaugeEl.style.width = '100%'; gaugeEl.style.background = '#ff5d5d';
+    gaugeLabelEl.textContent = 'スピン中…！';
+  } else if (player.starTime > 0) {
+    gaugeEl.style.width = `${(player.starTime / 3.5) * 100}%`; gaugeEl.style.background = '#ffd23c';
+    gaugeLabelEl.textContent = '⭐ スターライト！';
+  } else if (player.boostTime > 0) {
     gaugeEl.style.width = `${Math.min(100, (player.boostTime / 3.2) * 100)}%`;
     gaugeEl.style.background = player.boostPower >= 1.4 ? '#ff7a1a' : '#ffb830';
     gaugeLabelEl.textContent = player.boostPower >= 1.4 ? 'SUPER TURBO!' : 'ターボ！';
@@ -319,6 +582,9 @@ function updateHud(): void {
     gaugeEl.style.width = `${player.driftCharge * 100}%`;
     gaugeEl.style.background = player.driftCharge >= 0.85 ? '#ff7a1a' : '#35c4ff';
     gaugeLabelEl.textContent = player.driftCharge >= 0.85 ? 'スーパーターボ準備OK！' : 'ドリフト中…';
+  } else if (player.coinTime > 0) {
+    gaugeEl.style.width = `${(player.coinTime / 10) * 100}%`; gaugeEl.style.background = '#ffd23c';
+    gaugeLabelEl.textContent = '🪙 コイン効果中';
   } else {
     gaugeEl.style.width = '0%';
     gaugeLabelEl.textContent = '';
@@ -331,12 +597,37 @@ function finishRace(): void {
   const sorted = [...racers].sort((a, b) => b.state.totalProgress - a.state.totalProgress);
   const rank = sorted.indexOf(racers[0]) + 1;
   const rankText = ['1st', '2nd', '3rd'][rank - 1] ?? `${rank}th`;
-  finishTitle.textContent = rank === 1 ? '🏆 優勝！' : `ゴール！ ${rankText}`;
-  finishDetail.textContent = `タイム ${formatTime(raceTime)}${bestLap !== null ? ` ・ ベストラップ ${formatTime(bestLap)}` : ''}`;
-  const prevBest = Number(localStorage.getItem('turbo-circuit-best') ?? 'Infinity');
-  if (raceTime < prevBest) {
-    localStorage.setItem('turbo-circuit-best', String(raceTime));
-    finishDetail.textContent += ' ・ 新記録！';
+  $('btn-next').classList.add('hidden');
+  standingsEl.innerHTML = '';
+
+  if (selectedMode === 'grandprix') {
+    if (gpPoints.length !== racers.length) gpPoints = racers.map(() => 0);
+    sorted.forEach((r, i) => { gpPoints[racers.indexOf(r)] += GP_POINTS[i] ?? 1; });
+    if (gpLeg < COURSES.length - 1) {
+      finishTitle.textContent = `${rankText} ・ ${track.def.japaneseName} 終了！`;
+      finishDetail.textContent = `タイム ${formatTime(raceTime)} ・ 次: ${COURSES[gpLeg + 1].japaneseName}`;
+      $('btn-next').classList.remove('hidden');
+    } else {
+      const order = racers.map((r, i) => ({ r, pts: gpPoints[i] })).sort((a, b) => b.pts - a.pts);
+      const playerPts = gpPoints[0];
+      const champion = order[0].r === racers[0];
+      finishTitle.textContent = champion ? '🏆 グランプリ優勝！' : `グランプリ終了（${playerPts}点）`;
+      finishDetail.textContent = `全 ${COURSES.length} コースの合計ポイント`;
+      standingsEl.innerHTML = order.map(({ r, pts }, i) =>
+        `<div class="standing-row${r === racers[0] ? ' you' : ''}">${i + 1}. ${r === racers[0] ? '▶ YOU' : 'CPU'} — ${pts}点</div>`,
+      ).join('');
+    }
+  } else if (selectedMode === 'timeattack') {
+    finishTitle.textContent = '🏁 ゴール！';
+    finishDetail.textContent = `タイム ${formatTime(raceTime)}${bestLap !== null ? ` ・ ベストラップ ${formatTime(bestLap)}` : ''}`;
+    const prevBest = Number(localStorage.getItem('turbo-circuit-best') ?? 'Infinity');
+    if (raceTime < prevBest) {
+      localStorage.setItem('turbo-circuit-best', String(raceTime));
+      finishDetail.textContent += ' ・ 新記録！';
+    }
+  } else {
+    finishTitle.textContent = rank === 1 ? '🏆 優勝！' : `ゴール！ ${rankText}`;
+    finishDetail.textContent = `タイム ${formatTime(raceTime)}${bestLap !== null ? ` ・ ベストラップ ${formatTime(bestLap)}` : ''}`;
   }
   finishEl.classList.remove('hidden');
   hudEl.classList.add('hidden');
@@ -346,7 +637,9 @@ function startRace(): void {
   sound.init();
   finishEl.classList.add('hidden');
   titleEl.classList.add('hidden');
+  setupEl.classList.add('hidden');
   pauseEl.classList.add('hidden');
+  if (selectedMode === 'grandprix') { gpLeg = 0; gpPoints = []; }
   setupRace();
   phase = 'countdown';
   countdownLeft = 3.4;
@@ -357,12 +650,95 @@ function startRace(): void {
 function showTitle(): void {
   phase = 'title';
   titleEl.classList.remove('hidden');
+  setupEl.classList.add('hidden');
   finishEl.classList.add('hidden');
   pauseEl.classList.add('hidden');
   hudEl.classList.add('hidden');
   centerMsg.classList.add('hidden');
-  // Park the player kart on the grid for a nice backdrop.
-  setupRace();
+  loadCourse(COURSES[0]);
+  parkPlayerOnGrid();
+}
+
+function showSetup(): void {
+  sound.init();
+  phase = 'setup';
+  titleEl.classList.add('hidden');
+  setupEl.classList.remove('hidden');
+  loadCourse(selectedMode === 'grandprix' ? COURSES[0] : selectedCourse);
+  parkPlayerOnGrid();
+}
+
+// ---------- Setup screen ----------
+function makeCardButton(label: string, sub: string, selected: boolean): HTMLButtonElement {
+  const btn = document.createElement('button');
+  btn.className = `card-btn${selected ? ' selected' : ''}`;
+  btn.innerHTML = `<strong>${label}</strong><span>${sub}</span>`;
+  return btn;
+}
+
+function renderSetup(): void {
+  const racerWrap = $('racer-cards'); racerWrap.innerHTML = '';
+  RACERS.forEach((r) => {
+    const btn = makeCardButton(`${r.name}（${r.animal}）`, `最高速 ${Math.round(r.maxSpeed * 3.6)} km/h ・ 加速 ${r.accel} ・ ${r.description}`, r === selectedRacer);
+    btn.addEventListener('click', () => {
+      selectedRacer = r;
+      selectedColorIndex = KART_COLORS.findIndex((c) => c.body === r.bodyColor);
+      if (selectedColorIndex < 0) selectedColorIndex = 0;
+      setPlayerVisual();
+      renderSetup();
+      parkPlayerOnGrid();
+    });
+    racerWrap.appendChild(btn);
+  });
+
+  const modeWrap = $('mode-cards'); modeWrap.innerHTML = '';
+  const modes: [Mode, string, string][] = [
+    ['quick', 'クイックレース', 'コースを1つ選んで即レース'],
+    ['grandprix', 'グランプリ', '全4コースを回って合計ポイント制'],
+    ['timeattack', 'タイムトライアル', 'CPUなし。自己ベストを狙う'],
+    ['cpu', 'CPU対戦', '難易度を選んで8台対戦'],
+  ];
+  modes.forEach(([id, label, sub]) => {
+    const btn = makeCardButton(label, sub, id === selectedMode);
+    btn.addEventListener('click', () => { selectedMode = id; renderSetup(); });
+    modeWrap.appendChild(btn);
+  });
+
+  const courseWrap = $('course-cards'); courseWrap.innerHTML = '';
+  COURSES.forEach((c) => {
+    const btn = makeCardButton(c.japaneseName, c.blurb, c === selectedCourse);
+    btn.addEventListener('click', () => {
+      selectedCourse = c;
+      renderSetup();
+      loadCourse(c);
+      parkPlayerOnGrid();
+    });
+    courseWrap.appendChild(btn);
+  });
+  $('course-section').style.display = selectedMode === 'grandprix' ? 'none' : '';
+  $('difficulty-section').style.display = selectedMode === 'cpu' ? '' : 'none';
+
+  const diffWrap = $('difficulty-cards'); diffWrap.innerHTML = '';
+  const diffs: [Difficulty, string, string][] = [
+    ['easy', 'やさしい', 'CPUがのんびり走る'],
+    ['normal', 'ふつう', '標準的なペース'],
+    ['hard', 'むずかしい', '積極的に追い抜いてくる'],
+  ];
+  diffs.forEach(([id, label, sub]) => {
+    const btn = makeCardButton(label, sub, id === selectedDifficulty);
+    btn.addEventListener('click', () => { selectedDifficulty = id; renderSetup(); });
+    diffWrap.appendChild(btn);
+  });
+
+  const swatchWrap = $('color-swatches'); swatchWrap.innerHTML = '';
+  KART_COLORS.forEach((c, i) => {
+    const sw = document.createElement('button');
+    sw.className = `swatch${i === selectedColorIndex ? ' selected' : ''}`;
+    sw.style.background = `#${c.body.toString(16).padStart(6, '0')}`;
+    sw.setAttribute('aria-label', c.name);
+    sw.addEventListener('click', () => { selectedColorIndex = i; setPlayerVisual(); renderSetup(); parkPlayerOnGrid(); });
+    swatchWrap.appendChild(sw);
+  });
 }
 
 // ---------- Input bindings ----------
@@ -380,9 +756,20 @@ bindTouchButton($('btn-drift'), () => { input.drift = true; }, () => { input.dri
 bindTouchButton($('btn-item'), () => { input.item = true; });
 bindTouchButton($('btn-pause'), () => { input.pause = true; });
 
-$('btn-start').addEventListener('click', startRace);
+$('btn-start').addEventListener('click', showSetup);
+$('btn-setup-start').addEventListener('click', startRace);
+$('btn-back-title').addEventListener('click', showTitle);
 $('btn-again').addEventListener('click', startRace);
-$('btn-title').addEventListener('click', showTitle);
+$('btn-next').addEventListener('click', () => {
+  gpLeg++;
+  finishEl.classList.add('hidden');
+  setupRace();
+  phase = 'countdown';
+  countdownLeft = 3.4;
+  lastCountdownShown = -1;
+  hudEl.classList.remove('hidden');
+});
+$('btn-finish-title').addEventListener('click', showTitle);
 $('btn-resume').addEventListener('click', () => { phase = phaseBeforePause; pauseEl.classList.add('hidden'); });
 $('btn-restart').addEventListener('click', startRace);
 $('btn-quit').addEventListener('click', showTitle);
@@ -393,8 +780,8 @@ $('btn-mute').addEventListener('click', () => {
 });
 
 hintEl.textContent = isTouchDevice()
-  ? '左: ステアリング / 右: GAS・DRIFT を押してください'
-  : 'W: アクセル / S: ブレーキ / A・D: 旋回 / Space: ドリフト / R: リスポーン';
+  ? '左: ステアリング / 右: GAS・DRIFT・アイテム を押してください'
+  : 'W: アクセル / S: ブレーキ / A・D: 旋回 / Space: ドリフト / E: アイテム / R: リスポーン';
 
 // ---------- Camera ----------
 const camPos = new THREE.Vector3(0, 8, -12);
@@ -410,8 +797,18 @@ function updateCamera(dt: number): void {
   const targetFov = player.boostTime > 0 ? 70 : 62;
   camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 5);
   camera.updateProjectionMatrix();
-  // Keep the shadow frustum centred on the player.
   sun.position.copy(player.position).add(new THREE.Vector3(60, 110, 40));
+  sun.target.position.copy(player.position);
+  sun.target.updateMatrixWorld();
+}
+
+function orbitCamera(dt: number): void {
+  const t = performance.now() / 1000;
+  camera.position.set(player.position.x + Math.sin(t * 0.15) * 11, 4.5, player.position.z + Math.cos(t * 0.15) * 11);
+  camera.lookAt(player.position.x, 1, player.position.z);
+  camera.fov += (55 - camera.fov) * Math.min(1, dt * 3);
+  camera.updateProjectionMatrix();
+  sun.position.set(player.position.x + 60, 110, player.position.z + 40);
   sun.target.position.copy(player.position);
   sun.target.updateMatrixWorld();
 }
@@ -434,7 +831,7 @@ function animate(): void {
       pauseEl.classList.add('hidden');
     }
   }
-  if (input.item) input.item = false; // Phase 0: no items yet (Phase 1)
+  if (input.item) { input.item = false; if (phase === 'racing') useItem(); }
   if (input.respawn) { input.respawn = false; if (phase === 'racing') respawnPlayer(); }
 
   if (phase === 'countdown') {
@@ -458,45 +855,42 @@ function animate(): void {
   }
 
   if (phase === 'racing' || phase === 'countdown') {
-    raceTime += phase === 'racing' ? dt : 0;
+    if (phase === 'racing') raceTime += dt;
     const playerProgress = player.totalProgress;
     for (const r of racers) {
       if (r.ai && phase === 'racing') r.ai.update(dt, r.state, playerProgress);
-      else if (r.ai) syncVisual(r.state);
     }
     if (phase === 'racing') {
       updatePlayer(dt);
       resolveKartCollisions();
+      updateItemBoxes(dt, clock.elapsedTime);
+      updateZap(dt);
+      updateHazards();
+      updateAiItems(dt);
       updateHud();
+      drawMinimap();
     }
-    drawMinimap();
-  } else if (phase === 'title') {
-    // Slowly orbit the parked kart as a menu backdrop.
-    const t = clock.elapsedTime;
-    camera.position.set(player.position.x + Math.sin(t * 0.15) * 11, 4.5, player.position.z + Math.cos(t * 0.15) * 11);
-    camera.lookAt(player.position.x, 1, player.position.z);
-    camera.fov += (55 - camera.fov) * Math.min(1, dt * 3);
-    camera.updateProjectionMatrix();
-    sun.position.set(player.position.x + 60, 110, player.position.z + 40);
-    sun.target.position.copy(player.position);
-    sun.target.updateMatrixWorld();
   }
 
-  updateCamera(phase === 'title' ? 0 : dt);
-  if (phase === 'title') {
-    // updateCamera overrides the orbit above; restore it.
-    const t = clock.elapsedTime;
-    camera.position.set(player.position.x + Math.sin(t * 0.15) * 11, 4.5, player.position.z + Math.cos(t * 0.15) * 11);
-    camera.lookAt(player.position.x, 1, player.position.z);
+  if (phase === 'title' || phase === 'setup') {
+    orbitCamera(dt);
+    if (phase === 'setup') {
+      // Gentle idle animation for item boxes on the backdrop course.
+      for (const [i, box] of itemBoxes.entries()) {
+        box.mesh.rotation.y += dt * 2;
+        box.mesh.position.y = 1.25 + Math.sin(clock.elapsedTime * 3 + i) * 0.15;
+      }
+    }
+  } else {
+    updateCamera(dt);
   }
 
   sound.setEngine(
-    Math.abs(player.speed) / PLAYER_MAX_SPEED,
+    Math.abs(player.speed) / selectedRacer.maxSpeed,
     player.drifting,
     phase === 'racing',
   );
 
-  // Adaptive quality: step the pixel ratio down if we are struggling.
   fpsAccum += dt; fpsFrames++; fpsTimer += dt;
   if (fpsTimer > 2.5) {
     const avgFps = fpsFrames / Math.max(fpsAccum, 1e-4);
@@ -515,13 +909,15 @@ window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
-// Debug hook (also handy for automated steering tests): window.__turboCircuit
+// Debug hook (also handy for automated tests): window.__turboCircuit
 (window as unknown as { __turboCircuit: unknown }).__turboCircuit = {
   get player() { return player; },
   get phase() { return phase; },
-  track,
+  get racers() { return racers; },
+  get track() { return track; },
 };
 
-showTitle();
+loadCourse(COURSES[0]);
+parkPlayerOnGrid();
+renderSetup();
 animate();
-

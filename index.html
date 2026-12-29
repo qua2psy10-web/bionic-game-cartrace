@@ -30,7 +30,7 @@
       <div class="gauge"><div id="gauge-fill"></div></div>
     </div>
     <div class="hud-bottom-right">
-      <div class="item-slot" title="アイテム（フェーズ1で追加）">🎁<small>Phase 1</small></div>
+      <div id="item-slot" class="item-slot">🎁<small>空</small></div>
       <button id="btn-mute" class="icon-btn" aria-label="音量">🔊</button>
       <button id="btn-pause" class="icon-btn" aria-label="一時停止">⏸</button>
     </div>
@@ -58,13 +58,42 @@
     <h1 class="logo">ターボ<br /><span>サーキット</span></h1>
     <p class="logo-sub">TURBO CIRCUIT</p>
     <p class="tagline">3分で1レース。指でもキーボードでも、誰でも追い上げが楽しいカートレース。</p>
-    <button id="btn-start" class="primary-btn">▶ レーススタート</button>
+    <button id="btn-start" class="primary-btn">▶ レースをはじめる</button>
     <div class="controls-help">
-      <p><strong>Mac:</strong> W アクセル / S ブレーキ / A・D 旋回 / Space ドリフト / R リスポーン / Esc ポーズ</p>
-      <p><strong>iPhone・iPad:</strong> 横画面でプレイ。左のボタンで旋回、右の GAS・DRIFT・BRK で操作</p>
-      <p>ドリフトして離すとターボ！ 長くドリフトするとスーパーターボになるよ。</p>
+      <p><strong>Mac:</strong> W アクセル / S ブレーキ / A・D 旋回 / Space ドリフト / E アイテム / R リスポーン / Esc ポーズ</p>
+      <p><strong>iPhone・iPad:</strong> 横画面でプレイ。左のボタンで旋回、右の GAS・DRIFT・🎁 で操作</p>
+      <p>ドリフトして離すとターボ！ 長くドリフトするとスーパーターボになるよ。アイテムボックスでアイテムをゲットしよう。</p>
     </div>
-    <p class="phase-note">フェーズ0 プロトタイプ（1コース・8台対戦・ドリフト／ターボ）</p>
+    <p class="phase-note">フェーズ1: レーサー4人・コース4つ・アイテム7種・グランプリ対応</p>
+  </div>
+
+  <!-- Setup -->
+  <div id="setup-screen" class="overlay setup hidden">
+    <h2>レース設定</h2>
+    <section>
+      <h3>レーサー</h3>
+      <div id="racer-cards" class="card-row"></div>
+    </section>
+    <section>
+      <h3>カートの色</h3>
+      <div id="color-swatches" class="swatches"></div>
+    </section>
+    <section>
+      <h3>モード</h3>
+      <div id="mode-cards" class="card-row"></div>
+    </section>
+    <section id="course-section">
+      <h3>コース</h3>
+      <div id="course-cards" class="card-row"></div>
+    </section>
+    <section id="difficulty-section" style="display:none">
+      <h3>CPUの難易度</h3>
+      <div id="difficulty-cards" class="card-row"></div>
+    </section>
+    <div class="setup-actions">
+      <button id="btn-setup-start" class="primary-btn">🏁 レーススタート</button>
+      <button id="btn-back-title" class="secondary-btn">タイトルに戻る</button>
+    </div>
   </div>
 
   <!-- Pause -->
@@ -79,8 +108,10 @@
   <div id="finish-screen" class="overlay hidden">
     <h2 id="finish-title">ゴール！</h2>
     <p id="finish-detail"></p>
+    <div id="standings"></div>
+    <button id="btn-next" class="primary-btn hidden">次のコースへ ▶</button>
     <button id="btn-again" class="primary-btn">もう一度走る</button>
-    <button id="btn-title" class="secondary-btn">タイトルに戻る</button>
+    <button id="btn-finish-title" class="secondary-btn">タイトルに戻る</button>
   </div>
 
   <script type="module" src="/src/main.ts"></script>

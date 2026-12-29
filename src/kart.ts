@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { ItemType } from './items';
 
 export interface KartVisual {
   group: THREE.Group;
@@ -144,6 +145,16 @@ export interface KartState {
   finishTime: number;
   /** Cooldown timers for boost pads, keyed by pad index. */
   padCooldown: Map<number, number>;
+  /** Held item (Phase 1), null when empty. */
+  item: ItemType | null;
+  /** Seconds remaining while spinning from a hazard / zap. */
+  spinTime: number;
+  /** Accumulated visual spin angle while spinning. */
+  spinAngle: number;
+  /** Seconds of Starlight invincibility remaining. */
+  starTime: number;
+  /** Seconds of Coin speed bonus remaining. */
+  coinTime: number;
   visual: KartVisual;
 }
 
@@ -162,6 +173,11 @@ export function createKartState(position: THREE.Vector3, heading: number, visual
     finished: false,
     finishTime: 0,
     padCooldown: new Map(),
+    item: null,
+    spinTime: 0,
+    spinAngle: 0,
+    starTime: 0,
+    coinTime: 0,
     visual,
   };
 }
