@@ -127,6 +127,7 @@ let raceTime = 0;
 let lapStartTime = 0;
 let bestLap: number | null = null;
 let touchSteer = 0;
+let smoothedSteer = 0; // lag-filtered steering: makes turning feel gradual, not snappy
 let fpsAccum = 0; let fpsFrames = 0; let fpsTimer = 0;
 
 let racers: Racer[] = [];
@@ -143,6 +144,7 @@ function placeOnGrid(state: KartState, gridIndex: number): void {
   state.position.set(p.x + nrm.x * lateral, 0, p.z + nrm.z * lateral);
   state.heading = Math.atan2(track.tangents[idx].x, track.tangents[idx].z);
   state.speed = 0; state.driftCharge = 0; state.boostTime = 0; state.finished = false;
+  smoothedSteer = 0;
   state.spinTime = 0; state.spinAngle = 0; state.starTime = 0; state.coinTime = 0; state.item = null;
   state.totalProgress = idx - n; // just behind the start line
   state.lap = 1; state.trackIndex = idx; state.padCooldown.clear();
@@ -252,12 +254,15 @@ function updatePlayer(dt: number): void {
   player.speed -= Math.sign(player.speed) * Math.min(Math.abs(player.speed), drag * dt);
   player.speed = THREE.MathUtils.clamp(player.speed, -6, maxSpeed);
 
+  // Steering lag: the effective steer angle eases toward the input instead of
+  // snapping, so the kart feels heavier and turns gradually.
+  smoothedSteer += (steerInput - smoothedSteer) * (1 - Math.exp(-dt * 4.2));
   const speedFactor = THREE.MathUtils.clamp(Math.abs(player.speed) / stats.maxSpeed, 0, 1);
-  const steerRate = (stats.steer - speedFactor * 0.55) * (player.drifting ? 1.5 : 1);
+  const steerRate = (stats.steer - speedFactor * 0.45) * (player.drifting ? 1.25 : 1);
   if (Math.abs(player.speed) > 0.5) {
     // Camera looks along forward, so on screen "right" is the -perpendicular
     // side: increasing heading turns screen-left, hence subtract.
-    player.heading -= steerInput * steerRate * dt * Math.sign(player.speed);
+    player.heading -= smoothedSteer * steerRate * dt * Math.sign(player.speed);
   }
 
   const forward = new THREE.Vector3(Math.sin(player.heading), 0, Math.cos(player.heading));
@@ -298,7 +303,7 @@ function updatePlayer(dt: number): void {
   }
 
   syncVisual(player);
-  player.visual.setSteer(-steerInput * 0.45); // wheel pivot: +rotation = screen-left
+  player.visual.setSteer(-smoothedSteer * 0.45); // wheel pivot: +rotation = screen-left
   player.visual.setFlames(player.drifting || boosting, player.drifting ? player.driftCharge >= 0.85 : player.boostPower >= 1.4);
   player.visual.group.rotation.z = player.drifting ? -steerInput * 0.14 : 0;
 
@@ -763,7 +768,10 @@ if (isTouchDevice()) document.body.classList.add('touch');
 const unlockAudio = () => { sound.init(); sound.resume(); };
 window.addEventListener('pointerdown', unlockAudio, { passive: true });
 window.addEventListener('touchstart', unlockAudio, { passive: true });
+window.addEventListener('touchend', unlockAudio, { passive: true });
+window.addEventListener('click', unlockAudio);
 window.addEventListener('keydown', unlockAudio);
+$('btn-sound-test')?.addEventListener('click', () => sound.testSound());
 
 function applySteerMode(): void {
   document.body.classList.toggle('steer-buttons', touchSteerMode === 'buttons');
@@ -864,7 +872,7 @@ function animate(): void {
   if (input.respawn) { input.respawn = false; if (phase === 'racing') respawnPlayer(); }
 
   // Smooth the lever input (faster when returning to centre) so steering feels analog, not binary.
-  const steerRate = touchSteerTarget === 0 ? 16 : 11;
+  const steerRate = touchSteerTarget === 0 ? 14 : 7;
   touchSteer += (touchSteerTarget - touchSteer) * Math.min(1, dt * steerRate);
 
   if (phase === 'countdown') {
@@ -948,6 +956,7 @@ window.addEventListener('resize', () => {
   get phase() { return phase; },
   get racers() { return racers; },
   get track() { return track; },
+  get audioState() { return sound.state; },
 };
 
 // Prevent iOS Safari double-tap / pinch zoom during play (viewport meta alone

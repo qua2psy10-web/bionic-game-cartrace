@@ -40,13 +40,27 @@ export class SoundEngine {
     this.resume();
     const t = this.ctx.currentTime;
     // Louder / higher-pitched than a low rumble so iPad speakers reproduce it.
-    const target = running && !this.muted ? 0.06 + speedRatio * 0.1 : 0;
+    const target = running && !this.muted ? 0.08 + speedRatio * 0.14 : 0;
     this.engineGain.gain.setTargetAtTime(target, t, 0.08);
-    this.engineOsc.frequency.setTargetAtTime(90 + speedRatio * 240 + (drifting ? 30 : 0), t, 0.06);
+    this.engineOsc.frequency.setTargetAtTime(100 + speedRatio * 260 + (drifting ? 30 : 0), t, 0.06);
   }
 
-  private beep(freq: number, duration: number, type: OscillatorType = 'square', volume = 0.16, delay = 0): void {
+  /** Current AudioContext state ('none' until first init) — used for diagnostics. */
+  get state(): string {
+    return this.ctx?.state ?? 'none';
+  }
+
+  /** Play a short diagnostic jingle from a tap handler. */
+  testSound(): void {
+    this.init();
+    this.resume();
+    this.countBeep(true);
+    [523, 659, 784, 1047].forEach((f, i) => this.beep(f, 0.3, 'square', 0.18, 0.25 + i * 0.14));
+  }
+
+  private beep(freq: number, duration: number, type: OscillatorType = 'square', volume = 0.2, delay = 0): void {
     if (!this.ctx || this.muted) return;
+    this.resume();
     const t = this.ctx.currentTime + delay;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
@@ -58,7 +72,7 @@ export class SoundEngine {
   }
 
   countBeep(final: boolean): void {
-    this.beep(final ? 880 : 440, final ? 0.5 : 0.18, 'square', 0.14);
+    this.beep(final ? 880 : 440, final ? 0.5 : 0.18, 'square', 0.2);
   }
 
   pickup(): void {
@@ -74,6 +88,6 @@ export class SoundEngine {
   bump(): void { this.beep(90, 0.12, 'square', 0.1); }
 
   finish(): void {
-    [523, 659, 784, 1047].forEach((f, i) => this.beep(f, 0.28, 'square', 0.11, i * 0.13));
+    [523, 659, 784, 1047].forEach((f, i) => this.beep(f, 0.28, 'square', 0.16, i * 0.13));
   }
 }
