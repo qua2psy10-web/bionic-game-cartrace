@@ -7,33 +7,45 @@ export class SoundEngine {
   private ctx: AudioContext | null = null;
   private engineOsc: OscillatorNode | null = null;
   private engineGain: GainNode | null = null;
+  private lastResumeAttempt = 0;
   muted = false;
 
+  /** iOS Safari often leaves the context suspended; resume on every gesture. */
+  resume(): void {
+    if (!this.ctx || this.ctx.state !== 'suspended') return;
+    if (performance.now() - this.lastResumeAttempt < 250) return;
+    this.lastResumeAttempt = performance.now();
+    void this.ctx.resume();
+  }
+
   init(): void {
-    if (this.ctx) { if (this.ctx.state === 'suspended') void this.ctx.resume(); return; }
+    if (this.ctx) { this.resume(); return; }
     const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AC) return;
     this.ctx = new AC();
+    if (this.ctx.state === 'suspended') void this.ctx.resume();
     this.engineOsc = this.ctx.createOscillator();
     this.engineOsc.type = 'sawtooth';
     this.engineGain = this.ctx.createGain();
     this.engineGain.gain.value = 0;
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.value = 700;
+    filter.frequency.value = 900;
     this.engineOsc.connect(filter).connect(this.engineGain).connect(this.ctx.destination);
     this.engineOsc.start();
   }
 
   setEngine(speedRatio: number, drifting: boolean, running: boolean): void {
     if (!this.ctx || !this.engineOsc || !this.engineGain) return;
+    this.resume();
     const t = this.ctx.currentTime;
-    const target = running && !this.muted ? 0.035 + speedRatio * 0.05 : 0;
+    // Louder / higher-pitched than a low rumble so iPad speakers reproduce it.
+    const target = running && !this.muted ? 0.06 + speedRatio * 0.1 : 0;
     this.engineGain.gain.setTargetAtTime(target, t, 0.08);
-    this.engineOsc.frequency.setTargetAtTime(60 + speedRatio * 220 + (drifting ? 25 : 0), t, 0.06);
+    this.engineOsc.frequency.setTargetAtTime(90 + speedRatio * 240 + (drifting ? 30 : 0), t, 0.06);
   }
 
-  private beep(freq: number, duration: number, type: OscillatorType = 'square', volume = 0.12, delay = 0): void {
+  private beep(freq: number, duration: number, type: OscillatorType = 'square', volume = 0.16, delay = 0): void {
     if (!this.ctx || this.muted) return;
     const t = this.ctx.currentTime + delay;
     const osc = this.ctx.createOscillator();

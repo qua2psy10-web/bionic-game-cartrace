@@ -758,6 +758,13 @@ function renderSetup(): void {
 bindKeyboard(input);
 if (isTouchDevice()) document.body.classList.add('touch');
 
+// iOS Safari: an AudioContext only starts sounding after a user gesture.
+// Unlock / resume it on any tap or key press, not just the start buttons.
+const unlockAudio = () => { sound.init(); sound.resume(); };
+window.addEventListener('pointerdown', unlockAudio, { passive: true });
+window.addEventListener('touchstart', unlockAudio, { passive: true });
+window.addEventListener('keydown', unlockAudio);
+
 function applySteerMode(): void {
   document.body.classList.toggle('steer-buttons', touchSteerMode === 'buttons');
   localStorage.setItem('turbo-circuit-steer-mode', touchSteerMode);
