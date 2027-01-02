@@ -8,7 +8,7 @@ import { COURSES, type CourseDef } from './courses';
 import { buildKart, createKartState, KART_COLORS, type KartState, type KartVisual } from './kart';
 import { RACERS, DIFFICULTY_SKILL, type RacerDef, type Mode, type Difficulty } from './racers';
 import { ITEM_DEFS, drawItem } from './items';
-import { createInput, bindKeyboard, bindTouchButton, bindSteerLever, isTouchDevice, type InputState } from './input';
+import { createInput, bindKeyboard, bindTouchButton, bindAxisLever, isTouchDevice, type InputState } from './input';
 import { AiDriver } from './ai';
 import { SoundEngine } from './audio';
 
@@ -37,6 +37,8 @@ let selectedDifficulty: Difficulty = 'normal';
 let selectedColorIndex = 0; // index into KART_COLORS; kept in sync with the racer by default
 let touchSteerMode: 'lever' | 'buttons' = (localStorage.getItem('turbo-circuit-steer-mode') as 'lever' | 'buttons') === 'buttons' ? 'buttons' : 'lever';
 let touchSteerTarget = 0; // raw lever value, smoothed into touchSteer each frame
+let throttleTarget = 0; // vertical lever: + gas, - brake
+let throttle = 0; // smoothed throttle/brake (-1..1)
 
 // ---------- Renderer / scene ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -248,8 +250,11 @@ function updatePlayer(dt: number): void {
   const maxSpeed = stats.maxSpeed * (boosting ? player.boostPower : 1) * (player.coinTime > 0 ? 1.08 : 1) * (onRoad ? 1 : OFFROAD_MAX_FACTOR);
   const accel = stats.accel * (boosting ? 1.5 : 1) * (player.coinTime > 0 ? 1.15 : 1);
 
-  if (input.accel && !player.finished) player.speed += accel * dt;
-  if (input.brake) player.speed -= BRAKE_DECEL * dt;
+  // Merge keyboard (binary) and the vertical throttle lever (analog).
+  const gasInput = Math.max(input.accel ? 1 : 0, Math.max(0, throttle));
+  const brakeInput = Math.max(input.brake ? 1 : 0, Math.max(0, -throttle));
+  if (gasInput > 0 && !player.finished) player.speed += accel * gasInput * dt;
+  if (brakeInput > 0) player.speed -= BRAKE_DECEL * brakeInput * dt;
   const drag = DRAG + (onRoad ? 0 : 6) + (player.drifting ? 2.2 : 0);
   player.speed -= Math.sign(player.speed) * Math.min(Math.abs(player.speed), drag * dt);
   player.speed = THREE.MathUtils.clamp(player.speed, -6, maxSpeed);
@@ -786,19 +791,18 @@ function applySteerMode(): void {
   localStorage.setItem('turbo-circuit-steer-mode', touchSteerMode);
   hintEl.textContent = isTouchDevice()
     ? (touchSteerMode === 'lever'
-      ? '左のレバーをドラッグで旋回（離すと中央に戻る） / 右: GAS・DRIFT・🎁'
-      : '左: ◀ ▶ で旋回 / 右: GAS・DRIFT・🎁 を押してください')
+      ? '左のレバー: 上=GAS・下=BRK ／ 右のレバーで旋回（離すと中央に戻る）'
+      : '左のレバー: 上=GAS・下=BRK ／ 右: ◀ ▶ で旋回')
     : 'W: アクセル / S: ブレーキ / A・D: 旋回 / Space: ドリフト / E: アイテム / R: リスポーン';
 }
-bindSteerLever($('lever-track'), $('lever-knob'), (v) => { touchSteerTarget = v; });
+bindAxisLever($('lever-track'), $('lever-knob'), 'x', (v) => { touchSteerTarget = v; });
+bindAxisLever($('throttle-track'), $('throttle-knob'), 'y', (v) => { throttleTarget = v; });
 
 const touchFlags: Record<string, boolean> = {};
 const touchSteerFromFlags = () => { touchSteer = (touchFlags.right ? 1 : 0) - (touchFlags.left ? 1 : 0); };
 
 bindTouchButton($('btn-left'), () => { touchFlags.left = true; touchSteerFromFlags(); }, () => { touchFlags.left = false; touchSteerFromFlags(); });
 bindTouchButton($('btn-right'), () => { touchFlags.right = true; touchSteerFromFlags(); }, () => { touchFlags.right = false; touchSteerFromFlags(); });
-bindTouchButton($('btn-gas'), () => { input.accel = true; }, () => { input.accel = false; });
-bindTouchButton($('btn-brake'), () => { input.brake = true; }, () => { input.brake = false; });
 bindTouchButton($('btn-drift'), () => { input.drift = true; }, () => { input.drift = false; });
 bindTouchButton($('btn-item'), () => { input.item = true; });
 bindTouchButton($('btn-pause'), () => { input.pause = true; });
@@ -880,8 +884,11 @@ function animate(): void {
   if (input.respawn) { input.respawn = false; if (phase === 'racing') respawnPlayer(); }
 
   // Smooth the lever input (faster when returning to centre) so steering feels analog, not binary.
-  const steerRate = touchSteerTarget === 0 ? 14 : 7;
-  touchSteer += (touchSteerTarget - touchSteer) * Math.min(1, dt * steerRate);
+  if (touchSteerMode === 'lever') {
+    const steerRate = touchSteerTarget === 0 ? 14 : 7;
+    touchSteer += (touchSteerTarget - touchSteer) * Math.min(1, dt * steerRate);
+  }
+  throttle += (throttleTarget - throttle) * Math.min(1, dt * (throttleTarget === 0 ? 12 : 9));
 
   if (phase === 'countdown') {
     countdownLeft -= dt;

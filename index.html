@@ -41,6 +41,18 @@
   <!-- Touch controls (shown on coarse-pointer devices only) -->
   <div id="touch-controls" aria-hidden="true">
     <div class="touch-left">
+      <div id="throttle-lever">
+        <div id="throttle-track" role="slider" aria-label="スロットルレバー">
+          <span class="lever-zone zone-gas">GAS</span>
+          <div id="throttle-knob"></div>
+          <span class="lever-zone zone-brake">BRK</span>
+        </div>
+        <div class="lever-label">スロットル</div>
+      </div>
+      <button id="btn-drift" class="touch-btn touch-drift">DRIFT</button>
+    </div>
+    <div class="touch-right">
+      <button id="btn-item" class="touch-btn touch-item">🎁</button>
       <div id="steer-lever">
         <div id="lever-track" role="slider" aria-label="ステアリングレバー">
           <div id="lever-knob"></div>
@@ -51,12 +63,6 @@
         <button id="btn-left" class="touch-btn">◀</button>
         <button id="btn-right" class="touch-btn">▶</button>
       </div>
-    </div>
-    <div class="touch-right">
-      <button id="btn-item" class="touch-btn touch-item">🎁</button>
-      <button id="btn-drift" class="touch-btn">DRIFT</button>
-      <button id="btn-brake" class="touch-btn">BRK</button>
-      <button id="btn-gas" class="touch-btn touch-gas">GAS</button>
     </div>
   </div>
 
@@ -72,7 +78,7 @@
     <p id="sound-status" class="phase-note">音声: 未初期化</p>
     <div class="controls-help">
       <p><strong>Mac:</strong> W アクセル / S ブレーキ / A・D 旋回 / Space ドリフト / E アイテム / R リスポーン / Esc ポーズ</p>
-      <p><strong>iPhone・iPad:</strong> 横画面でプレイ。左のボタンで旋回、右の GAS・DRIFT・🎁 で操作</p>
+      <p><strong>iPhone・iPad:</strong> 横画面でプレイ。左のレバーを上に＝GAS、下に＝BRK、DRIFTボタンでドリフト。右のレバーで旋回</p>
       <p>ドリフトして離すとターボ！ 長くドリフトするとスーパーターボになるよ。アイテムボックスでアイテムをゲットしよう。</p>
     </div>
     <p class="phase-note">フェーズ1: レーサー4人・コース4つ・アイテム7種・グランプリ対応</p>

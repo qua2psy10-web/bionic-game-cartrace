@@ -42,9 +42,9 @@ html, body {
 #touch-controls { display: none; position: fixed; inset: 0; z-index: 6; pointer-events: none; }
 body.touch #touch-controls { display: block; }
 body.touch #hint { display: none; }
-.touch-left, .touch-right { position: absolute; bottom: max(90px, calc(env(safe-area-inset-bottom) + 74px)); display: flex; gap: 16px; pointer-events: auto; }
+.touch-left, .touch-right { position: absolute; bottom: max(20px, env(safe-area-inset-bottom)); display: flex; gap: 16px; pointer-events: auto; align-items: flex-end; }
 .touch-left { left: max(16px, env(safe-area-inset-left)); }
-.touch-right { right: max(16px, env(safe-area-inset-right)); align-items: flex-end; }
+.touch-right { right: max(16px, env(safe-area-inset-right)); flex-direction: column; align-items: flex-end; }
 .touch-btn {
   width: 72px; height: 72px; border-radius: 50%; border: 3px solid rgba(255,255,255,.85);
   background: rgba(10, 25, 50, .5); color: #fff; font-size: 24px; font-weight: 900;
@@ -66,10 +66,26 @@ body.touch #hint { display: none; }
   transform: translate(-50%, -50%); pointer-events: none;
 }
 .lever-label { text-align: center; font-size: 13px; font-weight: 800; margin-top: 6px; text-shadow: 0 1px 0 rgba(0,0,0,.6); }
+
+/* Vertical throttle lever (left hand): up = GAS, down = BRK */
+#throttle-track {
+  position: relative; width: 72px; height: min(240px, 36vh); border-radius: 999px;
+  background: rgba(10, 25, 50, .5); border: 3px solid rgba(255,255,255,.85);
+  touch-action: none; backdrop-filter: blur(2px);
+}
+#throttle-knob {
+  position: absolute; left: 50%; top: 50%; width: 68px; height: 68px; border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #7be495, #2e9e55 70%);
+  border: 3px solid rgba(255,255,255,.9); box-shadow: 0 4px 12px rgba(0,0,0,.4);
+  transform: translate(-50%, -50%); pointer-events: none;
+}
+.lever-zone { position: absolute; left: 50%; transform: translateX(-50%); font-size: 11px; font-weight: 900; color: rgba(255,255,255,.75); pointer-events: none; }
+.zone-gas { top: 8px; }
+.zone-brake { bottom: 8px; }
+.touch-drift { width: 76px; height: 76px; font-size: 15px; margin-bottom: 30px; }
 .steer-btns { display: none; gap: 16px; }
 body.steer-buttons .steer-btns { display: flex; }
 body.steer-buttons #steer-lever { display: none; }
-.touch-gas { width: 88px; height: 88px; font-size: 20px; background: rgba(46, 160, 90, .55); }
 .touch-item { font-size: 30px; }
 
 #center-msg {

@@ -97,28 +97,35 @@ export function bindTouchButton(
 }
 
 /**
- * Horizontal steering lever: drag the knob left/right for a continuous
- * -1..1 steer value (dead zone + response curve), spring back to centre on release.
+ * Continuous lever: drag the knob along one axis for a -1..1 value
+ * (dead zone + response curve), spring back to centre on release.
+ * Axis 'x': right is +. Axis 'y': up is + (gas), down is - (brake).
  */
-export function bindSteerLever(
+export function bindAxisLever(
   track: HTMLElement,
   knob: HTMLElement,
-  onSteer: (value: number) => void,
+  axis: 'x' | 'y',
+  onValue: (value: number) => void,
 ): void {
   let activePointer: number | null = null;
 
-  const apply = (clientX: number) => {
+  const apply = (clientX: number, clientY: number) => {
     const r = track.getBoundingClientRect();
-    const maxOffset = Math.max(20, r.width / 2 - knob.offsetWidth / 2);
-    const offset = Math.max(-maxOffset, Math.min(maxOffset, clientX - (r.left + r.width / 2)));
+    const size = axis === 'x' ? r.width : r.height;
+    const knobSize = axis === 'x' ? knob.offsetWidth : knob.offsetHeight;
+    const maxOffset = Math.max(20, size / 2 - knobSize / 2);
+    const along = axis === 'x' ? clientX - (r.left + r.width / 2) : clientY - (r.top + r.height / 2);
+    const offset = Math.max(-maxOffset, Math.min(maxOffset, along));
     knob.style.transition = 'none';
-    knob.style.transform = `translate(calc(-50% + ${offset}px), -50%)`;
-    const raw = offset / maxOffset;
+    knob.style.transform = axis === 'x'
+      ? `translate(calc(-50% + ${offset}px), -50%)`
+      : `translate(-50%, calc(-50% + ${offset}px))`;
+    const raw = axis === 'x' ? offset / maxOffset : -offset / maxOffset; // y: up is +
     const dead = 0.12;
     const value = Math.abs(raw) <= dead
       ? 0
       : Math.sign(raw) * Math.pow((Math.abs(raw) - dead) / (1 - dead), 1.15);
-    onSteer(value);
+    onValue(value);
   };
 
   const release = (pointerId: number) => {
@@ -126,17 +133,17 @@ export function bindSteerLever(
     activePointer = null;
     knob.style.transition = 'transform 0.15s ease-out';
     knob.style.transform = 'translate(-50%, -50%)';
-    onSteer(0);
+    onValue(0);
   };
 
   track.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     activePointer = e.pointerId;
     track.setPointerCapture?.(e.pointerId);
-    apply(e.clientX);
+    apply(e.clientX, e.clientY);
   });
   track.addEventListener('pointermove', (e) => {
-    if (e.pointerId === activePointer) apply(e.clientX);
+    if (e.pointerId === activePointer) apply(e.clientX, e.clientY);
   });
   track.addEventListener('pointerup', (e) => release(e.pointerId));
   track.addEventListener('pointercancel', (e) => release(e.pointerId));
