@@ -19,22 +19,22 @@ export interface RacerDef {
 
 export const RACERS: RacerDef[] = [
   {
-    id: 'mimi', name: 'ミミ', animal: 'うさぎ', maxSpeed: 36, accel: 29, steer: 1.45,
+    id: 'mimi', name: 'ミミ', animal: 'うさぎ', maxSpeed: 36, accel: 29, steer: 1.0,
     bodyColor: 0xe23b3b, driverColor: 0xffffff,
     description: '軽やか・初心者向け。加速が速く、曲がりやすい。',
   },
   {
-    id: 'leo', name: 'レオ', animal: 'ライオン', maxSpeed: 38, accel: 24, steer: 1.25,
+    id: 'leo', name: 'レオ', animal: 'ライオン', maxSpeed: 38, accel: 24, steer: 0.9,
     bodyColor: 0xf2a93b, driverColor: 0x2f7fe0,
     description: 'バランス型。全般が平均的で、誰にでも扱いやすい。',
   },
   {
-    id: 'pipi', name: 'ピピ', animal: 'ペンギン', maxSpeed: 41.5, accel: 20, steer: 1.05,
+    id: 'pipi', name: 'ピピ', animal: 'ペンギン', maxSpeed: 41.5, accel: 20, steer: 0.8,
     bodyColor: 0x2f7fe0, driverColor: 0xffd23c,
     description: '重め・安定型。最高速度が高いが加速は遅い。',
   },
   {
-    id: 'zoro', name: 'ゾロ', animal: 'コブラ', maxSpeed: 42.5, accel: 22, steer: 1.2,
+    id: 'zoro', name: 'ゾロ', animal: 'コブラ', maxSpeed: 42.5, accel: 22, steer: 0.9,
     bodyColor: 0x2b2f38, driverColor: 0xff5d5d,
     description: '高速・上級者向け。速いが安定性に欠ける。',
   },

@@ -261,9 +261,11 @@ function updatePlayer(dt: number): void {
 
   // Steering lag: the effective steer angle eases toward the input instead of
   // snapping, so the kart feels heavier and turns gradually.
-  smoothedSteer += (steerInput - smoothedSteer) * (1 - Math.exp(-dt * 4.2));
+  smoothedSteer += (steerInput - smoothedSteer) * (1 - Math.exp(-dt * 3.0));
   const speedFactor = THREE.MathUtils.clamp(Math.abs(player.speed) / stats.maxSpeed, 0, 1);
-  const steerRate = (stats.steer - speedFactor * 0.45) * (player.drifting ? 1.25 : 1);
+  // Strong speed falloff: steering fades out as speed rises, so full-lock
+  // at high speed no longer whips the kart around.
+  const steerRate = stats.steer * (1 - 0.65 * Math.pow(speedFactor, 1.2)) * (player.drifting ? 1.1 : 1);
   if (Math.abs(player.speed) > 0.5) {
     // Camera looks along forward, so on screen "right" is the -perpendicular
     // side: increasing heading turns screen-left, hence subtract.
@@ -885,7 +887,7 @@ function animate(): void {
 
   // Smooth the lever input (faster when returning to centre) so steering feels analog, not binary.
   if (touchSteerMode === 'lever') {
-    const steerRate = touchSteerTarget === 0 ? 14 : 7;
+    const steerRate = touchSteerTarget === 0 ? 12 : 5.5;
     touchSteer += (touchSteerTarget - touchSteer) * Math.min(1, dt * steerRate);
   }
   throttle += (throttleTarget - throttle) * Math.min(1, dt * (throttleTarget === 0 ? 12 : 9));
