@@ -23,6 +23,18 @@ export class SoundEngine {
     this.recreate();
   }
 
+  /**
+   * Call from a user gesture. On iOS, a suspended context sometimes never
+   * resumes again — recreating it inside the gesture is the reliable path.
+   */
+  unlock(): void {
+    if (!this.ctx || this.ctx.state === 'suspended' || this.ctx.state === 'closed') {
+      this.recreate();
+    } else {
+      this.resume();
+    }
+  }
+
   /** (Re)build the context and engine oscillator from scratch. */
   private recreate(): void {
     // Prefer webkitAudioContext on iOS: the standard constructor has been
@@ -30,6 +42,7 @@ export class SoundEngine {
     const AC = (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext ?? window.AudioContext;
     if (!AC) return;
     try { this.engineOsc?.stop(); } catch { /* already stopped */ }
+    if (this.ctx && this.ctx.state !== 'closed') void this.ctx.close().catch(() => { /* ignore */ });
     this.ctx = new AC();
     this.engineOsc = this.ctx.createOscillator();
     this.engineOsc.type = 'sawtooth';

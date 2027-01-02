@@ -649,7 +649,7 @@ function startRace(): void {
   if (selectedMode === 'grandprix') { gpLeg = 0; gpPoints = []; }
   setupRace();
   phase = 'countdown';
-  countdownLeft = 3.4;
+  countdownLeft = 3.0;
   lastCountdownShown = -1;
   hudEl.classList.remove('hidden');
 }
@@ -765,7 +765,7 @@ if (isTouchDevice()) document.body.classList.add('touch');
 
 // iOS Safari: an AudioContext only starts sounding after a user gesture.
 // Unlock / resume it on any tap or key press, not just the start buttons.
-const unlockAudio = () => { sound.init(); sound.resume(); };
+const unlockAudio = () => { sound.unlock(); };
 window.addEventListener('pointerdown', unlockAudio, { passive: true });
 window.addEventListener('touchstart', unlockAudio, { passive: true });
 window.addEventListener('touchend', unlockAudio, { passive: true });
@@ -812,7 +812,7 @@ $('btn-next').addEventListener('click', () => {
   finishEl.classList.add('hidden');
   setupRace();
   phase = 'countdown';
-  countdownLeft = 3.4;
+  countdownLeft = 3.0;
   lastCountdownShown = -1;
   hudEl.classList.remove('hidden');
 });
@@ -940,10 +940,14 @@ function animate(): void {
     phase === 'racing',
   );
 
-  // Keep the on-screen audio state fresh on the title screen (diagnostics).
-  if (phase === 'title' && (fpsFrames % 30 === 0)) {
+  // Keep the on-screen audio state fresh (diagnostics).
+  if (fpsFrames % 30 === 0) {
     const el = $('sound-status');
-    if (el) el.textContent = `音声状態: ${sound.state}`;
+    if (el && phase === 'title') el.textContent = `音声状態: ${sound.state}`;
+    const hudEl2 = $('audio-state');
+    if (hudEl2 && (phase === 'racing' || phase === 'countdown')) {
+      hudEl2.textContent = sound.state === 'running' ? '🎵' : `⚠️ 音声: ${sound.state}`;
+    }
   }
 
   fpsAccum += dt; fpsFrames++; fpsTimer += dt;
