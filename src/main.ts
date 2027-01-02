@@ -940,6 +940,12 @@ function animate(): void {
     phase === 'racing',
   );
 
+  // Keep the on-screen audio state fresh on the title screen (diagnostics).
+  if (phase === 'title' && (fpsFrames % 30 === 0)) {
+    const el = $('sound-status');
+    if (el) el.textContent = `音声状態: ${sound.state}`;
+  }
+
   fpsAccum += dt; fpsFrames++; fpsTimer += dt;
   if (fpsTimer > 2.5) {
     const avgFps = fpsFrames / Math.max(fpsAccum, 1e-4);

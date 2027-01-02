@@ -67,11 +67,49 @@ export class SoundEngine {
     const base = 0.15;
     this.beep(880, 0.5, 'square', 0.2, base);
     [523, 659, 784, 1047].forEach((f, i) => this.beep(f, 0.3, 'square', 0.18, base + 0.25 + i * 0.14));
+    // Fallback: if Web Audio is still suspended, play a generated WAV via
+    // <audio>, a separate playback path that works from a tap handler.
+    setTimeout(() => { if (this.state !== 'running') this.fallbackBeep(); }, 350);
+  }
+
+  private cachedWavUri: string | null = null;
+
+  /** Play a synthesized 880 Hz beep as a WAV data URI (no AudioContext needed). */
+  private fallbackBeep(): void {
+    if (!this.cachedWavUri) {
+      const sampleRate = 44100;
+      const duration = 0.4;
+      const samples = Math.floor(sampleRate * duration);
+      const buffer = new ArrayBuffer(44 + samples * 2);
+      const view = new DataView(buffer);
+      const writeStr = (offset: number, s: string) => [...s].forEach((ch, i) => view.setUint8(offset + i, ch.charCodeAt(0)));
+      writeStr(0, 'RIFF'); view.setUint32(4, 36 + samples * 2, true); writeStr(8, 'WAVE');
+      writeStr(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true);
+      view.setUint16(22, 1, true); view.setUint32(24, sampleRate, true);
+      view.setUint32(28, sampleRate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+      writeStr(36, 'data'); view.setUint32(40, samples * 2, true);
+      for (let i = 0; i < samples; i++) {
+        const t = i / sampleRate;
+        const envelope = Math.min(1, t * 40) * Math.exp(-t * 4);
+        view.setInt16(44 + i * 2, Math.round(12000 * envelope * Math.sin(2 * Math.PI * 880 * t)), true);
+      }
+      let binary = '';
+      const bytes = new Uint8Array(buffer);
+      for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+      this.cachedWavUri = `data:audio/wav;base64,${btoa(binary)}`;
+    }
+    const audio = new Audio(this.cachedWavUri);
+    void audio.play().catch(() => { /* gesture already handled; ignore */ });
   }
 
   private beep(freq: number, duration: number, type: OscillatorType = 'square', volume = 0.2, delay = 0): void {
     if (!this.ctx || this.muted) return;
     this.resume();
+    if (this.ctx.state !== 'running') {
+      // Suspended contexts schedule silently; use the <audio> fallback instead.
+      if (delay < 0.2) this.fallbackBeep();
+      return;
+    }
     const t = this.ctx.currentTime + delay;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
