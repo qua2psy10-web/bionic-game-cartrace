@@ -771,7 +771,15 @@ window.addEventListener('touchstart', unlockAudio, { passive: true });
 window.addEventListener('touchend', unlockAudio, { passive: true });
 window.addEventListener('click', unlockAudio);
 window.addEventListener('keydown', unlockAudio);
-$('btn-sound-test')?.addEventListener('click', () => sound.testSound());
+$('btn-sound-test')?.addEventListener('click', () => {
+  sound.testSound();
+  const status = $('sound-status');
+  if (status) status.textContent = `音声: 初期化中…`;
+  setTimeout(() => {
+    const el = $('sound-status');
+    if (el) el.textContent = `音声状態: ${sound.state}（running なら音が出るはずです）`;
+  }, 500);
+});
 
 function applySteerMode(): void {
   document.body.classList.toggle('steer-buttons', touchSteerMode === 'buttons');

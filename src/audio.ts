@@ -19,11 +19,18 @@ export class SoundEngine {
   }
 
   init(): void {
-    if (this.ctx) { this.resume(); return; }
-    const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (this.ctx) { if (this.ctx.state === 'closed') this.recreate(); else this.resume(); return; }
+    this.recreate();
+  }
+
+  /** (Re)build the context and engine oscillator from scratch. */
+  private recreate(): void {
+    // Prefer webkitAudioContext on iOS: the standard constructor has been
+    // observed to leave contexts suspended on some Safari versions.
+    const AC = (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext ?? window.AudioContext;
     if (!AC) return;
+    try { this.engineOsc?.stop(); } catch { /* already stopped */ }
     this.ctx = new AC();
-    if (this.ctx.state === 'suspended') void this.ctx.resume();
     this.engineOsc = this.ctx.createOscillator();
     this.engineOsc.type = 'sawtooth';
     this.engineGain = this.ctx.createGain();
@@ -33,6 +40,7 @@ export class SoundEngine {
     filter.frequency.value = 900;
     this.engineOsc.connect(filter).connect(this.engineGain).connect(this.ctx.destination);
     this.engineOsc.start();
+    void this.ctx.resume();
   }
 
   setEngine(speedRatio: number, drifting: boolean, running: boolean): void {
@@ -52,10 +60,13 @@ export class SoundEngine {
 
   /** Play a short diagnostic jingle from a tap handler. */
   testSound(): void {
-    this.init();
-    this.resume();
-    this.countBeep(true);
-    [523, 659, 784, 1047].forEach((f, i) => this.beep(f, 0.3, 'square', 0.18, 0.25 + i * 0.14));
+    // Some iOS builds never resume a suspended context; rebuild it from scratch.
+    if (this.ctx?.state === 'suspended') this.recreate();
+    else this.init();
+    // Give an async resume a moment before scheduling the notes.
+    const base = 0.15;
+    this.beep(880, 0.5, 'square', 0.2, base);
+    [523, 659, 784, 1047].forEach((f, i) => this.beep(f, 0.3, 'square', 0.18, base + 0.25 + i * 0.14));
   }
 
   private beep(freq: number, duration: number, type: OscillatorType = 'square', volume = 0.2, delay = 0): void {
